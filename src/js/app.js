@@ -21,6 +21,7 @@ import { QWEN_LANGS } from './qwen-langs.js';
 import {
     initShell, setActivity, getActivity, setLiveBadge, bindMenu, initWindowModes,
     startAutoHideWatch, stopAutoHideWatch, toggleManualCompact, isAutoHideEnabled, setAutoHideEnabled,
+    isGhostEnabled, setGhostEnabled,
 } from './ui-shell.js';
 
 const { invoke, Channel } = window.__TAURI__.core;
@@ -1668,6 +1669,18 @@ class App {
         autoHideBtn?.addEventListener('click', () => {
             setAutoHideEnabled(!isAutoHideEnabled());
             renderAutoHide();
+        });
+        // Transparent background toggle (same pattern)
+        const ghostBtn = document.getElementById('btn-ghost');
+        const renderGhost = () => {
+            if (ghostBtn) {
+                ghostBtn.textContent = `${isGhostEnabled() ? '✓' : '　'} Nền trong suốt khi rời chuột`;
+            }
+        };
+        renderGhost();
+        ghostBtn?.addEventListener('click', () => {
+            setGhostEnabled(!isGhostEnabled());
+            renderGhost();
         });
         document.getElementById('btn-read-play')?.addEventListener('click', () => {
             // Play doubles as Resume when paused — do NOT rebuild the reader.

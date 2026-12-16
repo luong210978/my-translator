@@ -51,6 +51,7 @@ export function initShell() {
     // Auto-hide interaction watchers (armed only while a live session runs)
     window.addEventListener('mousemove', onChromeInteract, { passive: true });
     window.addEventListener('keydown', onChromeInteract);
+    document.addEventListener('activity-changed', refreshGhost);
 }
 
 /* ── Chrome hide/show — ONE mechanism for manual Compact and auto-hide ──
@@ -78,7 +79,8 @@ function setChromeHidden(hide) {
 function armIdleTimer() {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-        if (autoWatching && autoHideEnabled && !manualCompact &&
+        // Ghost already hides the chrome, and collapsing it would move the captions.
+        if (autoWatching && autoHideEnabled && !manualCompact && !ghost &&
             currentActivity === 'live' && !anyMenuOpen()) {
             setChromeHidden(true);
         }
@@ -96,14 +98,19 @@ function onChromeInteract() {
 
 /** Called by app when a live session starts/stops. */
 export function startAutoHideWatch() {
-    if (autoWatching) return;
-    autoWatching = true;
-    armIdleTimer();
+    if (!autoWatching) {
+        autoWatching = true;
+        armIdleTimer();
+        watchCursor(ghostEnabled);
+    }
+    refreshGhost(); // the session state may have changed to or from an error
 }
 
 export function stopAutoHideWatch() {
+    if (autoWatching) watchCursor(false);
     autoWatching = false;
     clearTimeout(idleTimer);
+    refreshGhost();
     if (!manualCompact && chromeHidden) setChromeHidden(false);
 }
 
@@ -123,6 +130,59 @@ export function setAutoHideEnabled(on) {
     autoHideEnabled = !!on;
     localStorage.setItem('auto_hide_toolbar', on ? '1' : '0');
     if (!on && !manualCompact && chromeHidden) setChromeHidden(false);
+}
+
+/* ── Ghost — only the captions stay visible while the cursor is elsewhere ──
+ * Rust reports the cursor, since the webview gets no hover events while
+ * another app is active. Without those reports the window stays as it is. */
+
+const GHOST_DELAY_MS = 400;
+
+let ghostEnabled = localStorage.getItem('ghost_background') !== '0'; // default ON
+let cursorInside = true;
+let ghost = false;
+let ghostTimer = null;
+
+function watchCursor(enabled) {
+    cursorInside = true;
+    window.__TAURI__.core.invoke('set_cursor_watch', { enabled })
+        .catch((err) => console.error('[Ghost] Cursor watch failed:', err));
+}
+
+function canGhost() {
+    return ghostEnabled && autoWatching && !cursorInside && currentActivity === 'live' &&
+        !anyMenuOpen() &&
+        !document.querySelector('#status-indicator.error') &&
+        ![...document.querySelectorAll('.modal-overlay')].some((m) => m.style.display !== 'none');
+}
+
+function setGhost(on) {
+    ghost = on;
+    document.body.classList.toggle('ghost', on);
+}
+
+function refreshGhost() {
+    clearTimeout(ghostTimer);
+    if (!canGhost()) setGhost(false);
+    else if (!ghost) ghostTimer = setTimeout(() => setGhost(canGhost()), GHOST_DELAY_MS);
+}
+
+function onCursorInside(inside) {
+    if (!autoWatching) return;
+    cursorInside = inside;
+    refreshGhost();
+    if (inside) onChromeInteract();
+}
+
+export function isGhostEnabled() {
+    return ghostEnabled;
+}
+
+export function setGhostEnabled(on) {
+    ghostEnabled = !!on;
+    localStorage.setItem('ghost_background', on ? '1' : '0');
+    if (autoWatching) watchCursor(ghostEnabled);
+    refreshGhost();
 }
 
 /**
@@ -210,6 +270,9 @@ export async function toggleWindowMode() {
 
 export async function initWindowModes(appWindow) {
     appWindowRef = appWindow;
+    try {
+        await appWindow.listen('cursor-inside', (event) => onCursorInside(event.payload));
+    } catch { /* events unavailable — the background just stays visible */ }
     document.getElementById('btn-window-mode')?.addEventListener('click', () => toggleWindowMode());
 
     // User resizes update the remembered size of the CURRENT mode (debounced).

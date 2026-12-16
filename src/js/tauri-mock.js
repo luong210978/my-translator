@@ -106,6 +106,7 @@ if (!window.__TAURI__ && location.port === '3111') {
                     case 'tiktok_tts_speak':
                     case 'local_tts_speak':
                         return mockSilentWav;
+                    case 'set_cursor_watch':
                     case 'start_capture':
                     case 'stop_capture':
                     case 'start_mic_capture':

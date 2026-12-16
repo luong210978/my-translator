@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod cursor_watch;
 pub mod edge_tts;
 pub mod google_free_tts;
 pub mod http_client;

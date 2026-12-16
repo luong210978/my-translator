@@ -343,6 +343,45 @@ body {
   display: flex;
 }
 
+/* ─── Ghost — captions only, while the cursor is elsewhere ─ */
+#overlay-view {
+  transition: background-color 0.2s, border-color 0.2s;
+}
+.ghost #overlay-view {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  opacity: 1 !important; /* beats the inline value of the Opacity setting */
+}
+/* Keep the space so that the captions do not move. */
+.ghost #drag-region,
+.ghost .live-status-row,
+.ghost .live-action-row,
+.ghost #resize-handle {
+  visibility: hidden;
+}
+.ghost #overlay-view ::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.ghost #transcript-content {
+  text-shadow:
+    0 0 2px #000,
+    0 0 3px #000,
+    0 1px 4px rgba(0, 0, 0, 0.95),
+    0 0 10px rgba(0, 0, 0, 0.8);
+}
+.ghost .seg-original,
+.ghost .seg-provisional,
+.ghost .seg-text.pending,
+.ghost .panel-source .seg-text {
+  color: rgba(255, 255, 255, 0.85) !important;
+}
+.ghost .panel-source {
+  border-color: transparent !important;
+}
+
 /* Status Area */
 .status-area {
   display: flex;
@@ -937,7 +976,7 @@ body {
    ═══════════════════════════════════════════════════════════ */
 
 #settings-view {
-  background: var(--bg-secondary);
+  background: rgb(25, 25, 35); /* opaque: the window itself is transparent */
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(30px) saturate(150%);
@@ -1883,7 +1922,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
    ═══════════════════════════════════════════════════════════ */
 
 #sessions-view {
-  background: var(--bg-secondary);
+  background: rgb(25, 25, 35);
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-subtle);
   backdrop-filter: blur(30px) saturate(150%);
