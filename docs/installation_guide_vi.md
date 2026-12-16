@@ -149,11 +149,11 @@ Qwen LiveTranslate Flash (Alibaba DashScope) là engine **miễn phí trong giai
 | ☁️ **Soniox** | ~2 giây | 9/10 | ~$0.12/giờ | Qua TTS (miễn phí–$8/giờ) | ✅ Có (dual panel) | Cần |
 | ⚡ **OpenAI Realtime** | ~1.5 giây | 9.5/10, dịch rất tự nhiên | **~$4/giờ** | Tắt mặc định | ✅ Có (dual panel) | Cần |
 | 🌏 **Qwen LiveTranslate Flash** | ~4 giây | 8/10, 60+ ngôn ngữ | **Miễn phí (preview)** | ❌ Không có | ❌ Không có (chỉ dịch) | Cần |
-| 🖥️ **Local MLX** | ~10 giây | 7/10 | Miễn phí | Qua TTS | ✅ Có | Không cần |
+| 🖥️ **Local** | ~10 giây | 7/10 | Miễn phí | Qua TTS | ✅ Có | Không cần |
 
 6. Bấm **Save & Close**
 
-> **Local MLX** yêu cầu Apple Silicon (M1+) và ~5 GB ổ cứng. Model tự tải lần đầu.
+> **Local** yêu cầu Python 3.11+ và máy Apple Silicon (M1+, ~5 GB ổ cứng) hoặc Windows 64-bit (~2.5 GB ổ cứng). Model tự tải lần đầu.
 >
 > **OpenAI Realtime** hỗ trợ 13 ngôn ngữ đích: en, es, pt, fr, de, it, ru, hi, id, vi, ja, ko, zh. Cho tiếng Thái hoặc các ngôn ngữ khác, dùng Soniox. Tuỳ chọn TTS tự động bị tắt khi chọn OpenAI Realtime (giọng nói đã có sẵn từ model).
 
@@ -235,7 +235,7 @@ Bạn có thể đổi engine bất cứ lúc nào qua nút engine ở thanh too
 → Chưa nhập OpenAI key hoặc key sai định dạng (phải bắt đầu bằng `sk-`). Dán key mới rồi bấm **Test** để xác nhận
 
 ### OpenAI Realtime: nút "Two-way" biến mất
-→ Đây là hành vi mong đợi. Two-way chỉ khả dụng với Soniox và Local MLX. Đổi engine nếu cần
+→ Đây là hành vi mong đợi. Two-way chỉ khả dụng với Soniox và Local. Đổi engine nếu cần
 
 ### Chi phí cao hơn dự tính
 → Kiểm tra engine đang dùng. OpenAI Realtime ~$4/giờ vs Soniox ~$0.12/giờ. Engine hiện tại hiển thị dưới dropdown trong Settings

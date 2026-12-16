@@ -11,10 +11,15 @@ pub struct LocalPipelineState {
 
 fn log_to_file(msg: &str) {
     use std::fs::OpenOptions;
+    let dir = if cfg!(windows) {
+        std::env::temp_dir()
+    } else {
+        PathBuf::from("/tmp")
+    };
     let _ = OpenOptions::new()
         .create(true)
         .append(true)
-        .open("/tmp/personal_translator_pipeline.log")
+        .open(dir.join("personal_translator_pipeline.log"))
         .and_then(|mut f| writeln!(f, "[{}] {}", chrono_now(), msg));
     eprintln!("[local-pipeline] {}", msg);
 }
@@ -27,21 +32,21 @@ fn chrono_now() -> String {
     format!("{}", now)
 }
 
+#[cfg(not(windows))]
 const LOCAL_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 
 fn find_script(name: &str) -> Result<PathBuf, String> {
     let relative = Path::new("scripts").join(name);
     let executable = std::env::current_exe().unwrap_or_default();
+    let executable_dir = executable.parent().unwrap_or(Path::new("."));
     let candidates = [
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(&relative),
         relative.clone(),
-        executable
-            .parent()
-            .unwrap_or(Path::new("."))
-            .join("../Resources")
-            .join(relative),
+        executable_dir.join("../Resources").join(&relative),
+        // Windows installs resources next to the executable.
+        executable_dir.join(&relative),
     ];
     candidates
         .into_iter()
@@ -49,12 +54,96 @@ fn find_script(name: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("Offline script not found: {name}"))
 }
 
+#[cfg(not(windows))]
 fn setup_command() -> Result<Command, String> {
     let mut command = Command::new("python3");
     command
         .arg("-B")
         .arg(find_script("setup_mlx.py")?)
         .env("PATH", LOCAL_PATH);
+    Ok(command)
+}
+
+#[cfg(not(windows))]
+fn pipeline_command() -> Result<Command, String> {
+    let script = find_script("local_pipeline.py")?;
+    let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
+    let python =
+        PathBuf::from(home).join("Library/Application Support/My Translator/mlx-env/bin/python3");
+    if !python.is_file() {
+        return Err("Run local model setup before starting offline translation.".to_string());
+    }
+    let mut command = Command::new(python);
+    command.arg("-B").arg(script).env("PATH", LOCAL_PATH);
+    Ok(command)
+}
+
+/// A Python command that does not open a console window.
+#[cfg(windows)]
+fn python_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut command = Command::new(program);
+    command
+        .env("PYTHONUTF8", "1")
+        .creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// Folder for the Python environment, llama.cpp and the models.
+#[cfg(windows)]
+fn engine_dir() -> Result<PathBuf, String> {
+    Ok(dirs::data_local_dir()
+        .ok_or("Local app data folder unavailable")?
+        .join("com.personal.translator")
+        .join("local-engine"))
+}
+
+/// Find an x64 Python 3.11+. Setup rebuilds the engine's own environment, so it needs
+/// a separate interpreter.
+#[cfg(windows)]
+fn system_python() -> Result<(&'static str, &'static [&'static str]), String> {
+    const CANDIDATES: [(&str, &[&str]); 3] = [("py", &["-3"]), ("python", &[]), ("python3", &[])];
+    const PROBE: &str = "import platform, sys; \
+        sys.exit(platform.machine().upper() != 'AMD64' or sys.version_info < (3, 11))";
+    CANDIDATES
+        .into_iter()
+        .find(|(program, args)| {
+            python_command(program)
+                .args(*args)
+                .args(["-c", PROBE])
+                .output()
+                .is_ok_and(|output| output.status.success())
+        })
+        .ok_or_else(|| {
+            "Offline mode needs Python 3.11 or later (64-bit). Install it with: \
+             winget install Python.Python.3.12"
+                .to_string()
+        })
+}
+
+#[cfg(windows)]
+fn setup_command() -> Result<Command, String> {
+    let (program, args) = system_python()?;
+    let mut command = python_command(program);
+    command
+        .args(args)
+        .arg("-B")
+        .arg(find_script("setup_windows.py")?)
+        .arg("--env-dir")
+        .arg(engine_dir()?);
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn pipeline_command() -> Result<Command, String> {
+    let script = find_script("local_pipeline_windows.py")?;
+    let python = engine_dir()?.join("venv/Scripts/python.exe");
+    if !python.is_file() {
+        return Err("Run local model setup before starting offline translation.".to_string());
+    }
+    let mut command = python_command(python);
+    command.arg("-B").arg(script);
     Ok(command)
 }
 
@@ -77,22 +166,11 @@ pub fn start_local_pipeline(
     // Stop existing pipeline
     stop_local_pipeline_inner(&state);
 
-    let script_path = find_script("local_pipeline.py")?;
-    let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
-    let python =
-        PathBuf::from(home).join("Library/Application Support/My Translator/mlx-env/bin/python3");
-    if !python.is_file() {
-        return Err("Run local model setup before starting offline translation.".to_string());
-    }
-
-    let mut child = Command::new(python)
-        .arg("-B")
-        .arg(script_path)
+    let mut child = pipeline_command()?
         .arg("--source-lang")
         .arg(&source_lang)
         .arg("--target-lang")
         .arg(&target_lang)
-        .env("PATH", LOCAL_PATH)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -122,7 +200,10 @@ pub fn start_local_pipeline(
         for line in reader.lines() {
             match line {
                 Ok(line) if !line.is_empty() => {
-                    log_to_file(&format!("stdout: {}", &line));
+                    // Keep meeting transcripts out of the Windows temp folder.
+                    if cfg!(not(windows)) {
+                        log_to_file(&format!("stdout: {}", &line));
+                    }
                     let _ = channel_clone.send(line);
                 }
                 Err(e) => {
@@ -194,7 +275,7 @@ fn stop_local_pipeline_inner(state: &LocalPipelineState) {
     }
 }
 
-/// Check if MLX setup is complete
+/// Check if local model setup is complete
 #[tauri::command]
 pub fn check_mlx_setup() -> Result<String, String> {
     let output = setup_command()?
@@ -210,7 +291,7 @@ pub fn check_mlx_setup() -> Result<String, String> {
     Ok(state.to_string())
 }
 
-/// Run MLX setup (install venv + packages + download models)
+/// Run local model setup (install venv + packages + download models)
 #[tauri::command]
 pub fn run_mlx_setup(channel: Channel<String>) -> Result<(), String> {
     log_to_file("run_mlx_setup called");
@@ -254,9 +335,8 @@ pub fn run_mlx_setup(channel: Channel<String>) -> Result<(), String> {
             match line {
                 Ok(line) => {
                     log_to_file(&format!("setup stderr: {}", line));
-                    let escaped = line.replace('"', r#"\""#);
-                    let _ =
-                        channel_clone2.send(format!(r#"{{"type":"log","message":"{}"}}"#, escaped));
+                    let _ = channel_clone2
+                        .send(serde_json::json!({"type": "log", "message": line}).to_string());
                 }
                 Err(_) => break,
             }

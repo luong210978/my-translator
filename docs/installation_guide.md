@@ -148,11 +148,11 @@ Qwen LiveTranslate Flash (Alibaba DashScope) is the **free preview** engine — 
 | ☁️ **Soniox** | ~2 s | 9/10 | ~$0.12/hr | Via TTS (free–$8/hr) | ✅ Yes (dual panel) | Required |
 | ⚡ **OpenAI Realtime** | ~1.5 s | 9.5/10, very idiomatic | **~$4/hr** | Off by default | ✅ Yes (dual panel) | Required |
 | 🌏 **Qwen LiveTranslate Flash** | ~4 s | 8/10, 60+ languages | **Free (preview)** | ❌ None | ❌ None (translation only) | Required |
-| 🖥️ **Local MLX** | ~10 s | 7/10 | Free | Via TTS | ✅ Yes | Not needed |
+| 🖥️ **Local** | ~10 s | 7/10 | Free | Via TTS | ✅ Yes | Not needed |
 
 6. Click **Save & Close**
 
-> **Local MLX** requires Apple Silicon (M1+) and ~5 GB disk. Models are downloaded automatically on first use.
+> **Local** requires Python 3.11+ and either Apple Silicon (M1+, ~5 GB disk) or 64-bit Windows (~2.5 GB disk). Models are downloaded automatically on first use.
 >
 > **OpenAI Realtime** supports 13 target languages: en, es, pt, fr, de, it, ru, hi, id, vi, ja, ko, zh. For Thai or other languages, use Soniox. The custom TTS toggle is automatically disabled while OpenAI Realtime is selected (audio comes from the model itself).
 
@@ -234,7 +234,7 @@ In **Dual** view the source transcript appears on the left and the translated te
 → The OpenAI key field is empty or the key format is invalid (must start with `sk-`). Paste a fresh key, then click **Test** to verify
 
 ### OpenAI Realtime: "Two-way" toggle is hidden
-→ This is expected. Two-way mode is only available on Soniox and Local MLX. Switch engines if you need it
+→ This is expected. Two-way mode is only available on Soniox and Local. Switch engines if you need it
 
 ### Translation cost is much higher than expected
 → Confirm which engine you're using. OpenAI Realtime is ~$4/hour vs Soniox's ~$0.12/hour. The engine indicator shows under the dropdown in Settings

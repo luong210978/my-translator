@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Local translation pipeline sidecar for My Translator.
-Receives PCM audio via stdin, streams transcription with Nemotron, and translates with TranslateGemma.
+Receives PCM audio via stdin, streams transcription with Nemotron, and translates with Hy-MT3.
 Outputs JSON results via stdout.
 
 Protocol:
@@ -23,7 +23,9 @@ import re
 from queue import SimpleQueue
 import numpy as np
 
-from local_models import ASR_MODEL, FALLBACK_ASR_MODEL, TRANSLATION_MODEL
+from local_models import (
+    ASR_MODEL, FALLBACK_ASR_MODEL, LANGUAGE_NAMES, TRANSLATION_MODEL, translation_prompt,
+)
 
 # Suppress warnings
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
@@ -39,7 +41,7 @@ def emit(data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
 
-# Qwen returns language names, while TranslateGemma expects language codes.
+# Qwen returns language names, while the app uses language codes.
 LANGUAGE_CODES = {
     "arabic": "ar", "cantonese": "yue", "chinese": "zh", "czech": "cs",
     "danish": "da", "dutch": "nl", "english": "en", "filipino": "tl",
@@ -79,6 +81,8 @@ def asr_language_code(language):
 
 class LocalPipeline:
     def __init__(self, source_lang="ja", target_lang="vi", chunk_seconds=7, stride_seconds=5):
+        if target_lang not in LANGUAGE_NAMES:
+            raise ValueError(f"Offline mode does not support this target language: {target_lang}")
         self.source_lang = asr_language_code(source_lang)
         self.streaming_locale = STREAMING_LOCALES.get(self.source_lang)
         self.target_lang = target_lang
@@ -108,14 +112,13 @@ class LocalPipeline:
             checkpoint[0], revision=checkpoint[1], local_files_only=True,
         ))
 
-        emit({"type": "status", "message": "Loading TranslateGemma 4B..."})
+        emit({"type": "status", "message": "Loading Hy-MT3 1.8B..."})
         self.llm_model, self.llm_tokenizer = load(snapshot_download(
             TRANSLATION_MODEL[0], revision=TRANSLATION_MODEL[1], local_files_only=True,
         ))
-        self.llm_tokenizer.add_eos_token("<end_of_turn>")
 
         emit({"type": "status", "message": "Warming up local translator..."})
-        self._translate("テスト", "ja")
+        self._generate(translation_prompt("テスト", self.target_lang))
         emit({"type": "ready"})
 
     def _transcribe(self, audio):
@@ -123,28 +126,23 @@ class LocalPipeline:
         language = asr_language_code(result.language) or self.source_lang
         return result.text.strip(), language
 
+    def _generate(self, prompt):
+        from mlx_lm import generate
+        from mlx_lm.sample_utils import make_logits_processors
+
+        tokens = self.llm_tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=True, add_generation_prompt=True, return_dict=False,
+        )
+        return generate(
+            self.llm_model, self.llm_tokenizer, prompt=tokens, max_tokens=192,
+            logits_processors=make_logits_processors(repetition_penalty=1.05),
+        )
+
     def _translate(self, text, source_lang):
-        if not source_lang:
-            return ""
         if source_lang == self.target_lang:
             return text
-
-        from mlx_lm import generate
-
-        messages = [{
-            "role": "user",
-            "content": [{
-                "type": "text",
-                "source_lang_code": "zh-Hant-HK" if source_lang == "yue" else source_lang,
-                "target_lang_code": self.target_lang,
-                "text": text,
-            }],
-        }]
-        tokens = self.llm_tokenizer.apply_chat_template(
-            messages, tokenize=True, add_generation_prompt=True, return_dict=False,
-        )
-        result = generate(self.llm_model, self.llm_tokenizer, prompt=tokens, max_tokens=192)
-        return " ".join(result.split())
+        return " ".join(self._generate(translation_prompt(text, self.target_lang)).split())
 
     def _dedup_transcript(self, text):
         """Remove overlapping text from previous transcript chunk."""
@@ -247,25 +245,35 @@ class LocalPipeline:
         self.partial = ""
         emit({"type": "partial", "text": "", "language": self.source_lang})
 
+    def _is_speech(self, samples):
+        return np.sqrt(np.mean(samples ** 2)) >= 100
+
+    def _pause_seconds(self, utterance_seconds):
+        """Silence that ends an utterance of this length."""
+        return 0.7
+
     def _run_streaming(self, pcm_chunks):
         session = None
         silence = 0
+        fed = 0
         for pcm in pcm_chunks:
             samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-            if np.sqrt(np.mean(samples ** 2)) >= 100:
+            if self._is_speech(samples):
                 silence = 0
                 if session is None:
                     session = self.asr_model.create_streaming_session(
                         language=self.streaming_locale, transcription_delay_ms=560,
                     )
+                    fed = 0
             elif session is None:
                 continue
             else:
                 silence += samples.size
 
+            fed += samples.size
             session.feed(samples / 32768.0)
             self._append_deltas(session.step(max_decode_tokens=32))
-            if silence >= self.sample_rate * 0.7:
+            if silence >= self.sample_rate * self._pause_seconds(fed / self.sample_rate):
                 self._finish_utterance(session)
                 session = None
 
@@ -345,7 +353,7 @@ class LocalPipeline:
             self._run_with_translator(lambda: self._process_chunk(pcm))
 
 
-def main():
+def main(pipeline_class=LocalPipeline):
     import argparse
 
     parser = argparse.ArgumentParser(description="Local translation pipeline")
@@ -359,13 +367,13 @@ def main():
     if not 0 < args.stride_seconds <= args.chunk_seconds:
         parser.error("The stride must be positive and no longer than the audio window")
 
-    pipeline = LocalPipeline(
-        source_lang=args.source_lang,
-        target_lang=args.target_lang,
-        chunk_seconds=args.chunk_seconds,
-        stride_seconds=args.stride_seconds,
-    )
     try:
+        pipeline = pipeline_class(
+            source_lang=args.source_lang,
+            target_lang=args.target_lang,
+            chunk_seconds=args.chunk_seconds,
+            stride_seconds=args.stride_seconds,
+        )
         if args.test:
             pipeline.test_file(args.test_file)
         else:

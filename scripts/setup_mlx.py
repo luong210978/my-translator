@@ -22,7 +22,7 @@ import fcntl
 
 from local_models import ASR_MODEL, FALLBACK_ASR_MODEL, TRANSLATION_MODEL
 
-SETUP_VERSION = 4
+SETUP_VERSION = 5
 
 
 def emit(data):
@@ -119,7 +119,7 @@ def download_models(env_dir):
     models = [
         (ASR_MODEL, "Nemotron Streaming 0.6B"),
         (FALLBACK_ASR_MODEL, "Qwen3-ASR 1.7B for auto-detect and additional languages"),
-        (TRANSLATION_MODEL, "TranslateGemma 4B"),
+        (TRANSLATION_MODEL, "Hy-MT3 1.8B"),
     ]
 
     script = (

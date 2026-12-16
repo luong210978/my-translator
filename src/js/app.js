@@ -152,7 +152,19 @@ class App {
                 navigator.userAgent.includes('Mac OS X');
         }
 
-        if (!this.isAppleSilicon) {
+        // Windows runs the same local engine on ONNX Runtime + llama.cpp instead of MLX.
+        this.isWindows = this._platformOs === 'windows';
+        this.localSupported = this.isAppleSilicon || this.isWindows;
+        if (this.isWindows) {
+            const option = document.querySelector('#select-translation-mode option[value="local"]');
+            if (option) option.textContent = '🖥️ Local (offline)';
+            const desc = document.querySelector('#setup-modal .modal-desc');
+            if (desc) desc.textContent = 'Downloading and installing models for offline translation. This is a one-time setup.';
+            const modelStep = document.querySelector('#step-models .step-text');
+            if (modelStep) modelStep.textContent = 'Downloading models (~2.2GB)';
+        }
+
+        if (!this.localSupported) {
             // Keep Local MLX SELECTABLE — don't hard-block. We highlight a warning
             // when the user picks it (see _updateModeUI) and stop them at Start
             // (see start()) so they can't crash into an unsupported runtime.
@@ -162,10 +174,10 @@ class App {
             const localOption = select?.querySelector('option[value="local"]');
             if (localOption) {
                 // Platform-accurate label: Mac Intel needs Apple Silicon;
-                // Windows/Linux aren't supported at all.
+                // Linux isn't supported at all.
                 const reason = this._platformOs === 'macos'
                     ? ' — cần chip Apple Silicon'
-                    : ' — chỉ hỗ trợ macOS Apple Silicon';
+                    : ' — chỉ hỗ trợ macOS Apple Silicon và Windows';
                 localOption.textContent += reason;
             }
 
@@ -789,7 +801,7 @@ class App {
     _updateSettingsCards() {
         const s = settingsManager.get();
         const mode = s.translation_mode || 'soniox';
-        const engineNames = { soniox: 'Soniox', local: 'Local MLX', openai: 'OpenAI Realtime', qwen: 'Qwen LiveTranslate' };
+        const engineNames = { soniox: 'Soniox', local: this.isWindows ? 'Local (offline)' : 'Local MLX', openai: 'OpenAI Realtime', qwen: 'Qwen LiveTranslate' };
         const keyField = { soniox: 'soniox_api_key', openai: 'openai_api_key', qwen: 'qwen_api_key' };
         const hasKey = mode === 'local' || !!(s[keyField[mode]] || '').trim();
         const subT = document.getElementById('card-translation-sub');
@@ -1996,7 +2008,7 @@ class App {
             (mode === 'soniox' && !!settings.soniox_api_key?.trim()) ||
             (mode === 'openai' && !!settings.openai_api_key?.trim()) ||
             (mode === 'qwen' && !!settings.qwen_api_key?.trim()) ||
-            (mode === 'local' && this.isAppleSilicon);
+            (mode === 'local' && this.localSupported);
         if (hasSavedEngine || localStorage.getItem('engine_picker_dismissed') === '1') {
             this._hideEnginePicker();
             return;
@@ -2025,7 +2037,9 @@ class App {
         const hintQwen = document.getElementById('hint-mode-qwen');
         const ENGINE_HINTS = {
             soniox: 'Cloud · 70+ languages · ~$0.12/hr',
-            local: 'Offline · Nemotron / Qwen3-ASR + TranslateGemma',
+            local: this.isWindows
+                ? 'Offline · Nemotron + Hy-MT3 · needs Python 3.11+ · ~2.2GB one-time download'
+                : 'Offline · Nemotron / Qwen3-ASR + Hy-MT3',
             openai: 'Cloud · 13 languages · text-only captions',
             qwen: 'Cloud · 60+ languages · text-only · free preview · pick a source language',
         };
@@ -2038,7 +2052,7 @@ class App {
         // The option stays selectable (Hiếu's ask): the user needs to pick it
         // to add the key; start() blocks launch until the requirement is met.
         const s = settingsManager.get();
-        const localUnsupported = isLocal && !this.isAppleSilicon;
+        const localUnsupported = isLocal && !this.localSupported;
         const missingKey =
             (isSoniox && !(s.soniox_api_key || '').trim()) ? 'Soniox' :
             (isOpenAi && !(s.openai_api_key || '').trim()) ? 'OpenAI Realtime' :
@@ -2049,7 +2063,7 @@ class App {
             if (localUnsupported) {
                 hintSoniox.textContent = this._platformOs === 'macos'
                     ? '⚠️ Local MLX cần chip Apple Silicon — máy này không chạy được, hãy chọn engine khác.'
-                    : '⚠️ Local MLX chỉ chạy trên macOS Apple Silicon — trên máy này hãy chọn engine khác.';
+                    : '⚠️ Engine local chỉ chạy trên macOS Apple Silicon và Windows — trên máy này hãy chọn engine khác.';
             } else if (missingKey) {
                 hintSoniox.textContent = `⚠️ ${missingKey} cần API key — nhập key bên dưới rồi mới bắt đầu được.`;
             }
@@ -2286,10 +2300,10 @@ class App {
         this.translationMode = settings.translation_mode || 'soniox';
         console.log('[App] start() called, translation_mode:', this.translationMode, 'settings:', JSON.stringify(settings));
 
-        // Local MLX needs macOS Apple Silicon — block here (option is selectable
+        // Local needs macOS Apple Silicon or Windows — block here (option is selectable
         // but can't actually run on other platforms) instead of crashing.
-        if (this.translationMode === 'local' && !this.isAppleSilicon) {
-            this._showToast('Local MLX chỉ chạy trên macOS Apple Silicon. Hãy chọn engine khác trong Cài đặt.', 'error');
+        if (this.translationMode === 'local' && !this.localSupported) {
+            this._showToast('Engine local chỉ chạy trên macOS Apple Silicon và Windows. Hãy chọn engine khác trong Cài đặt.', 'error');
             this._showView('settings');
             return;
         }
@@ -2590,7 +2604,7 @@ class App {
     }
 
     async _startLocalMode(settings) {
-        console.log('[App] Starting Local mode (MLX models)...');
+        console.log('[App] Starting Local mode...');
         this.transcriptUI.provider = 'soniox';
         this._updateStatus('connecting');
 
@@ -2612,13 +2626,13 @@ class App {
             return;
         }
 
-        // Step 1: Check if MLX setup is complete
+        // Step 1: Check if local model setup is complete
         try {
             const checkResult = await invoke('check_mlx_setup');
             const status = JSON.parse(checkResult);
             if (!status.ready) {
-                this._showToast('Setting up MLX models (one-time, ~6GB)...', 'success');
-                this.transcriptUI.showStatusMessage('Downloading MLX models (one-time setup)...');
+                this._showToast(`Setting up local models (one-time, ~${this.isWindows ? '2.2' : '5'}GB)...`, 'success');
+                this.transcriptUI.showStatusMessage('Downloading local models (one-time setup)...');
                 await this._runMlxSetup();
             }
         } catch (err) {
@@ -3078,7 +3092,7 @@ class App {
         const mode = this.sessionMode || 'one_way';
 
         const content = this.transcriptUI.getFullSessionText({
-            model: this.translationMode === 'soniox' ? 'Soniox Cloud API' : 'Local Nemotron / Qwen3-ASR + TranslateGemma',
+            model: this.translationMode === 'soniox' ? 'Soniox Cloud API' : this.isWindows ? 'Local Nemotron + Hy-MT3' : 'Local Nemotron / Qwen3-ASR + Hy-MT3',
             sourceLang,
             targetLang,
             duration,

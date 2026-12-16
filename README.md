@@ -36,7 +36,7 @@ Grab the matching file from the [latest release](https://github.com/phuc-nt/my-t
                                     ┌── ☁️  Soniox  (text)              ──┐
 System Audio / Mic → 16kHz PCM ─────┼── ⚡ OpenAI Realtime (text+🔊)      ─┼─→ Overlay UI
                                     ├── 🌏 Qwen LiveTranslate Flash (text only) │
-                                    └── 🖥️  Local MLX  (text, offline)   ─┘
+                                    └── 🖥️  Local      (text, offline)   ─┘
                                                                             ↓ (optional, text engines)
                                                   TTS (Edge / Google / ElevenLabs) → 🔊
 ```
@@ -45,12 +45,12 @@ Four translation engines, pick what fits your call:
 
 | Feature | Detail |
 |---------|--------|
-| **Engines** | ☁️ Soniox · ⚡ OpenAI Realtime · 🌏 Qwen LiveTranslate Flash · 🖥️ Local MLX |
+| **Engines** | ☁️ Soniox · ⚡ OpenAI Realtime · 🌏 Qwen LiveTranslate Flash · 🖥️ Local |
 | **Latency** | ~2 s (Soniox / OpenAI) · ~4 s (Qwen) · ~10 s (Local) |
 | **Languages** | 70+ source → any target (Soniox), 13 targets (OpenAI), 60+ source+target (Qwen), JA/EN/ZH/KO → VI/EN (Local) |
 | **Cost** | ~$0.12/hr (Soniox) · ~$4/hr (OpenAI, includes voice) · Free preview (Qwen, text-only) · Free (Local) |
 | **TTS** | 3 providers for Soniox / Local (Edge free, Google, ElevenLabs) — OpenAI streams its own voice (off by default), Qwen text-only |
-| **Platform** | macOS (ARM + Intel) · Windows · Local mode = Apple Silicon only |
+| **Platform** | macOS (ARM + Intel) · Windows · Local mode = Apple Silicon or Windows x64 |
 | **Signed** | ✅ macOS signed & notarized |
 | **Auto-Update** | ✅ Built-in, check & install from Settings |
 
@@ -130,9 +130,12 @@ Alibaba DashScope `qwen3-livetranslate-flash-realtime` — streams **translated 
 
 Source language must be picked explicitly (auto-detect is disabled on this engine — Live Flash stalls on real mic input when source is "auto"). Two-way mode and the custom TTS toggle are also disabled while Qwen is selected.
 
-### 🖥️ Local Mode (Apple Silicon only)
+### 🖥️ Local Mode (Apple Silicon and Windows)
 
-Offline mode shows live transcription from Nemotron Streaming 0.6B (8-bit) and translates completed phrases with TranslateGemma 4B (4-bit). Select Japanese as the source to use streaming for Japanese speech. Auto-detect and languages outside the streaming options use Qwen3-ASR 1.7B (8-bit). It requires macOS 14 or later and native Apple Silicon Python 3.11+. The first run needs an internet connection to install dependencies and download about 6 GB of models. Inference then runs on-device.
+Offline mode shows live transcription from Nemotron Streaming 0.6B and translates completed phrases with Hy-MT3 1.8B. The first run needs an internet connection to install dependencies and download the models. Inference then runs on-device.
+
+- **macOS:** runs on MLX. Requires macOS 14 or later and native Apple Silicon Python 3.11+. Downloads about 5 GB. Select Japanese as the source to use streaming for Japanese speech. Auto-detect and languages outside the streaming options use Qwen3-ASR 1.7B.
+- **Windows:** runs Nemotron on ONNX Runtime and Hy-MT3 on llama.cpp (Vulkan GPU, or CPU). Requires 64-bit Python 3.11+. Downloads about 2.2 GB. Source languages are limited to those Nemotron supports.
 
 ---
 
@@ -155,7 +158,8 @@ Offline mode shows live transcription from Nemotron Streaming 0.6B (8-bit) and t
 - **[cpal](https://github.com/RustAudio/cpal)** — Cross-platform microphone
 - **[Soniox](https://soniox.com)** — Real-time STT + translation
 - **[OpenAI Realtime Translate](https://platform.openai.com/docs/guides/realtime)** — `gpt-realtime-translate` (text + native voice)
-- **[MLX](https://github.com/ml-explore/mlx)** — On-device Nemotron, Qwen3-ASR, and TranslateGemma for offline mode
+- **[MLX](https://github.com/ml-explore/mlx)** — On-device Nemotron, Qwen3-ASR, and Hy-MT3 for offline mode on macOS
+- **[ONNX Runtime GenAI](https://github.com/microsoft/onnxruntime-genai)** and **[llama.cpp](https://github.com/ggml-org/llama.cpp)** — On-device Nemotron and Hy-MT3 for offline mode on Windows
 - **[Piper](https://github.com/rhasspy/piper) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** — Local offline neural TTS (on-device, no network)
 - **[Edge TTS](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/index-text-to-speech)** — Free neural TTS (default)
 - **[Google Cloud TTS](https://cloud.google.com/text-to-speech)** — Chirp 3 HD (near-human quality)
