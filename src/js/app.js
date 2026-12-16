@@ -43,6 +43,8 @@ class App {
         this.transcriptUI = null;
         this.appWindow = getCurrentWindow();
         this.localPipelineChannel = null;
+        this.localPendingSegments = new Map();
+        this.localPartial = null;
         this.localPipelineReady = false;
         this.recordingStartTime = null;
         this.sessionStartTime = null;  // Session start timestamp (new Date())
@@ -2023,7 +2025,7 @@ class App {
         const hintQwen = document.getElementById('hint-mode-qwen');
         const ENGINE_HINTS = {
             soniox: 'Cloud · 70+ languages · ~$0.12/hr',
-            local: 'Offline · free · ~3–4s delay',
+            local: 'Offline · Nemotron / Qwen3-ASR + TranslateGemma',
             openai: 'Cloud · 13 languages · text-only captions',
             qwen: 'Cloud · 60+ languages · text-only · free preview · pick a source language',
         };
@@ -2615,15 +2617,19 @@ class App {
             const checkResult = await invoke('check_mlx_setup');
             const status = JSON.parse(checkResult);
             if (!status.ready) {
-                this._showToast('Setting up MLX models (one-time, ~5GB)...', 'success');
+                this._showToast('Setting up MLX models (one-time, ~6GB)...', 'success');
                 this.transcriptUI.showStatusMessage('Downloading MLX models (one-time setup)...');
                 await this._runMlxSetup();
             }
         } catch (err) {
-            console.warn('[App] MLX check failed (proceeding anyway):', err);
+            console.warn('[App] Local model setup did not complete:', err);
+            await this.pause();
+            this._updateStatus('error');
+            this._showToast(String(err.message || err), 'error');
+            return;
         }
 
-        console.log('[App] MLX check passed, starting pipeline...');
+        if (!this.isRunning) return;
 
         // Step 1: Start pipeline FIRST (independent of audio)
         try {
@@ -2632,7 +2638,9 @@ class App {
             this.localPipelineChannel = new window.__TAURI__.core.Channel();
             this.localPipelineReady = false;
 
-            this.localPipelineChannel.onmessage = (msg) => {
+            const pipelineChannel = this.localPipelineChannel;
+            pipelineChannel.onmessage = (msg) => {
+                if (!this.isRunning || this.localPipelineChannel !== pipelineChannel) return;
                 let data;
                 try {
                     data = (typeof msg === 'string') ? JSON.parse(msg) : msg;
@@ -2647,14 +2655,8 @@ class App {
                 }
             };
 
-            const sourceLangMap = {
-                'auto': 'auto', 'ja': 'Japanese', 'en': 'English',
-                'zh': 'Chinese', 'ko': 'Korean', 'vi': 'Vietnamese',
-            };
-            const sourceLang = sourceLangMap[settings.source_language] || 'Japanese';
-
             await invoke('start_local_pipeline', {
-                sourceLang: sourceLang,
+                sourceLang: settings.source_language || 'auto',
                 targetLang: settings.target_language || 'vi',
                 channel: this.localPipelineChannel,
             });
@@ -2665,6 +2667,8 @@ class App {
             await this.pause();
             return;
         }
+
+        if (!this.isRunning) return;
 
         // Step 2: Start audio capture
         try {
@@ -2703,22 +2707,28 @@ class App {
                 this.transcriptUI.showListening();
                 this._showToast('Local models ready!', 'success');
                 break;
-            case 'result':
-                // Chase effect: show original first (gray), then translation (white)
-                if (data.original) {
-                    this.transcriptUI.addOriginal(data.original);
-                }
-                // Small delay for visual "chase" effect
-                setTimeout(() => {
-                if (data.translated) {
-                    this.transcriptUI.addTranslation(data.translated);
-                    this._speakIfEnabled(data.translated);
-                }
-                }, 80);
-                // Persist atomically — Local pipeline gives both texts in
-                // one event so we don't need FIFO pairing.
-                sessionStore.addSegment(data.original || '', data.translated || '');
+            case 'partial':
+                this.localPartial = data.text ? data : null;
+                this.transcriptUI.setProvisional(data.text, null, data.language);
                 break;
+            case 'source': {
+                const key = Symbol();
+                this.localPartial = null;
+                this.localPendingSegments.set(data.id, { key, original: data.text });
+                this.transcriptUI.clearProvisional();
+                this.transcriptUI.addOriginal(data.text, null, data.language, key);
+                break;
+            }
+            case 'result': {
+                const pending = this.localPendingSegments.get(data.id);
+                if (!pending) break;
+                this.localPendingSegments.delete(data.id);
+                const translated = data.translated || '';
+                this.transcriptUI.addTranslation(translated, pending.key);
+                sessionStore.addSegment(pending.original, translated);
+                if (translated) this._speakIfEnabled(translated);
+                break;
+            }
             case 'status':
                 const msg = data.message || 'Loading...';
                 // Status bar: show compact message (strip [pipeline] prefix)
@@ -2732,9 +2742,31 @@ class App {
                     this.transcriptUI.showStatusMessage(msg);
                 }
                 break;
+            case 'error':
+                this.pause().then(() => {
+                    this._updateStatus('error');
+                    this._showToast(data.message || 'Offline translation failed', 'error');
+                });
+                break;
             case 'done':
                 this._updateStatus('disconnected');
                 break;
+        }
+    }
+
+    _persistPendingLocalSegments() {
+        for (const { key, original } of this.localPendingSegments.values()) {
+            this.transcriptUI.addTranslation('', key);
+            sessionStore.addSegment(original, '');
+        }
+        this.localPendingSegments.clear();
+        if (this.localPartial) {
+            const { text, language } = this.localPartial;
+            const key = Symbol();
+            this.transcriptUI.addOriginal(text, null, language, key);
+            this.transcriptUI.addTranslation('', key);
+            sessionStore.addSegment(text, '');
+            this.localPartial = null;
         }
     }
 
@@ -2874,6 +2906,8 @@ class App {
                 console.error('Failed to stop local pipeline:', err);
             }
             this.localPipelineReady = false;
+            this.localPipelineChannel = null;
+            this._persistPendingLocalSegments();
             this.transcriptUI.removeStatusMessage();
             this._updateStatus('disconnected');
         } else if (this.translationMode === 'openai') {
@@ -2965,6 +2999,7 @@ class App {
     // that finalizes the file), then best-effort engine teardown via pause().
     // Both are idempotent, so running this more than once is harmless.
     async _flushOnExit() {
+        this._persistPendingLocalSegments();
         try { await sessionStore.endSession(); } catch (e) { console.error('[App] exit flush (endSession) failed:', e); }
         try { await this.pause(); } catch (e) { console.error('[App] exit flush (pause) failed:', e); }
     }
@@ -3043,7 +3078,7 @@ class App {
         const mode = this.sessionMode || 'one_way';
 
         const content = this.transcriptUI.getFullSessionText({
-            model: this.translationMode === 'soniox' ? 'Soniox Cloud API' : 'Local MLX Whisper',
+            model: this.translationMode === 'soniox' ? 'Soniox Cloud API' : 'Local Nemotron / Qwen3-ASR + TranslateGemma',
             sourceLang,
             targetLang,
             duration,

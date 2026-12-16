@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
@@ -26,6 +27,37 @@ fn chrono_now() -> String {
     format!("{}", now)
 }
 
+const LOCAL_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
+
+fn find_script(name: &str) -> Result<PathBuf, String> {
+    let relative = Path::new("scripts").join(name);
+    let executable = std::env::current_exe().unwrap_or_default();
+    let candidates = [
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(&relative),
+        relative.clone(),
+        executable
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("../Resources")
+            .join(relative),
+    ];
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| format!("Offline script not found: {name}"))
+}
+
+fn setup_command() -> Result<Command, String> {
+    let mut command = Command::new("python3");
+    command
+        .arg("-B")
+        .arg(find_script("setup_mlx.py")?)
+        .env("PATH", LOCAL_PATH);
+    Ok(command)
+}
+
 /// Start the local translation pipeline (Python sidecar)
 #[tauri::command]
 pub fn start_local_pipeline(
@@ -45,79 +77,22 @@ pub fn start_local_pipeline(
     // Stop existing pipeline
     stop_local_pipeline_inner(&state);
 
-    // Also kill any orphaned pipeline processes
-    let _ = Command::new("pkill")
-        .args(["-f", "local_pipeline.py"])
-        .output();
+    let script_path = find_script("local_pipeline.py")?;
+    let home = std::env::var_os("HOME").ok_or("Home directory unavailable")?;
+    let python =
+        PathBuf::from(home).join("Library/Application Support/My Translator/mlx-env/bin/python3");
+    if !python.is_file() {
+        return Err("Run local model setup before starting offline translation.".to_string());
+    }
 
-    std::thread::sleep(std::time::Duration::from_millis(500));
-
-    let _ = channel.send(r#"{"type":"status","message":"Finding pipeline script..."}"#.to_string());
-
-    // Find the Python script — try multiple locations
-    let script_path = {
-        let candidates = vec![
-            // Dev: project root (when running from src-tauri/)
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../scripts/local_pipeline.py"),
-            // Dev: relative to current working directory
-            std::path::PathBuf::from("scripts/local_pipeline.py"),
-            // Production: relative to executable
-            std::env::current_exe()
-                .unwrap_or_default()
-                .parent()
-                .unwrap_or(std::path::Path::new("."))
-                .join("../Resources/scripts/local_pipeline.py"),
-        ];
-
-        log_to_file(&format!(
-            "Checking candidates: {:?}",
-            candidates
-                .iter()
-                .map(|p| format!("{:?} exists={}", p, p.exists()))
-                .collect::<Vec<_>>()
-        ));
-
-        candidates.into_iter().find(|p| p.exists()).ok_or_else(|| {
-            "Pipeline script not found. Ensure scripts/local_pipeline.py exists.".to_string()
-        })?
-    };
-
-    log_to_file(&format!("Using script: {:?}", script_path));
-    let _ = channel.send(format!(
-        r#"{{"type":"status","message":"Starting Python pipeline..."}}"#
-    ));
-
-    // Use venv python if MLX setup is complete, otherwise fall back to system python
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/phucnt".to_string());
-    let venv_python = format!(
-        "{}/Library/Application Support/My Translator/mlx-env/bin/python3",
-        home
-    );
-
-    let python = if std::path::Path::new(&venv_python).exists() {
-        log_to_file(&format!("Using venv python: {}", venv_python));
-        venv_python.as_str().to_string()
-    } else if std::path::Path::new("/opt/homebrew/bin/python3").exists() {
-        log_to_file("Using homebrew python");
-        "/opt/homebrew/bin/python3".to_string()
-    } else {
-        "python3".to_string()
-    };
-
-    let path_env = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
-
-    let mut child = Command::new(&python)
-        .arg(&script_path)
-        .arg("--asr-model")
-        .arg("whisper")
+    let mut child = Command::new(python)
+        .arg("-B")
+        .arg(script_path)
         .arg("--source-lang")
         .arg(&source_lang)
         .arg("--target-lang")
         .arg(&target_lang)
-        .env("PATH", path_env)
-        .env("HOME", &home)
-        .env("TOKENIZERS_PARALLELISM", "false")
+        .env("PATH", LOCAL_PATH)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -160,24 +135,14 @@ pub fn start_local_pipeline(
         log_to_file("stdout reader ended");
     });
 
-    // Log stderr AND forward to frontend as status
-    let channel_clone2 = channel.clone();
     std::thread::spawn(move || {
         use std::io::BufRead;
-        let reader = std::io::BufReader::new(stderr);
-        for line in reader.lines() {
-            match line {
-                Ok(line) => {
-                    log_to_file(&format!("stderr: {}", line));
-                    // Forward pipeline status to frontend
-                    let escaped = line.replace('"', r#"\""#);
-                    let _ = channel_clone2
-                        .send(format!(r#"{{"type":"status","message":"{}"}}"#, escaped));
-                }
-                Err(_) => break,
-            }
+        for line in std::io::BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+        {
+            log_to_file(&format!("stderr: {line}"));
         }
-        log_to_file("stderr reader ended");
     });
 
     let mut proc = state.process.lock().map_err(|e| e.to_string())?;
@@ -232,26 +197,17 @@ fn stop_local_pipeline_inner(state: &LocalPipelineState) {
 /// Check if MLX setup is complete
 #[tauri::command]
 pub fn check_mlx_setup() -> Result<String, String> {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/phucnt".to_string());
-    let marker = format!(
-        "{}/Library/Application Support/My Translator/mlx-env/.setup_complete",
-        home
-    );
-    let venv_python = format!(
-        "{}/Library/Application Support/My Translator/mlx-env/bin/python3",
-        home
-    );
-
-    if std::path::Path::new(&marker).exists() && std::path::Path::new(&venv_python).exists() {
-        // Read marker to get details
-        let content = std::fs::read_to_string(&marker).unwrap_or_default();
-        Ok(format!(
-            r#"{{"ready":true,"python":"{}","details":{}}}"#,
-            venv_python, content
-        ))
-    } else {
-        Ok(r#"{"ready":false}"#.to_string())
-    }
+    let output = setup_command()?
+        .arg("--check")
+        .output()
+        .map_err(|e| format!("Failed to check local model setup: {e}"))?;
+    let state: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| {
+        format!(
+            "Failed to check local model setup: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )
+    })?;
+    Ok(state.to_string())
 }
 
 /// Run MLX setup (install venv + packages + download models)
@@ -259,37 +215,11 @@ pub fn check_mlx_setup() -> Result<String, String> {
 pub fn run_mlx_setup(channel: Channel<String>) -> Result<(), String> {
     log_to_file("run_mlx_setup called");
 
-    // Find setup script
-    let script_path = {
-        let candidates = vec![
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/setup_mlx.py"),
-            std::path::PathBuf::from("scripts/setup_mlx.py"),
-            std::env::current_exe()
-                .unwrap_or_default()
-                .parent()
-                .unwrap_or(std::path::Path::new("."))
-                .join("../Resources/scripts/setup_mlx.py"),
-        ];
-
-        candidates
-            .into_iter()
-            .find(|p| p.exists())
-            .ok_or_else(|| "Setup script not found.".to_string())?
-    };
-
-    // Use system python to run setup (which creates the venv)
-    let python = if std::path::Path::new("/opt/homebrew/bin/python3").exists() {
-        "/opt/homebrew/bin/python3"
-    } else {
-        "python3"
-    };
-
-    let mut child = Command::new(python)
-        .arg(&script_path)
+    let mut child = setup_command()?
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("Failed to start setup: {}", e))?;
+        .map_err(|e| format!("Failed to start setup: {e}"))?;
 
     log_to_file(&format!("Setup process spawned, PID={}", child.id()));
 
@@ -331,6 +261,10 @@ pub fn run_mlx_setup(channel: Channel<String>) -> Result<(), String> {
                 Err(_) => break,
             }
         }
+    });
+
+    std::thread::spawn(move || {
+        let _ = child.wait();
     });
 
     Ok(())

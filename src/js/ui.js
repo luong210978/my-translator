@@ -81,7 +81,7 @@ export class TranscriptUI {
     /**
      * Add finalized original text (pending translation)
      */
-    addOriginal(text, speaker, language) {
+    addOriginal(text, speaker, language, key = null) {
         this._removeListening();
         const seg = {
             original: text,
@@ -90,6 +90,7 @@ export class TranscriptUI {
             speaker: speaker || null,
             language: language || null,
             confidence: this.lastConfidence,
+            key,
             createdAt: Date.now(),
         };
         this.segments.push(seg);
@@ -101,6 +102,7 @@ export class TranscriptUI {
             speaker: speaker || null,
             language: language || null,
             confidence: this.lastConfidence,
+            key,
             createdAt: seg.createdAt,
         });
         if (speaker) this.currentSpeaker = speaker;
@@ -112,14 +114,26 @@ export class TranscriptUI {
     /**
      * Apply translation to the oldest untranslated segment
      */
-    addTranslation(text) {
-        const seg = this.segments.find(s => s.status === 'original');
+    addTranslation(text, key = null) {
+        if (key !== null) {
+            for (const entries of [this.segments, this.sessionLog]) {
+                const entry = entries.find(segment => segment.key === key);
+                if (entry) {
+                    entry.translation = text;
+                    entry.status = text ? 'translated' : 'source-only';
+                }
+            }
+            this._render();
+            return;
+        }
+
+        const seg = this.segments.find(s => s.status === 'original' && s.key == null);
         if (seg) {
             seg.translation = text;
             seg.status = 'translated';
             // Mirror update in sessionLog: find matching entry by createdAt
             const logSeg = this.sessionLog.find(
-                s => s.status === 'original' && s.createdAt === seg.createdAt
+                s => s.status === 'original' && s.key == null && s.createdAt === seg.createdAt
             );
             if (logSeg) {
                 logSeg.translation = text;
@@ -454,8 +468,9 @@ export class TranscriptUI {
                 html += `<div class="seg-block">`;
                 html += `<div class="seg-translated${confidenceClass}">${this._furi(seg.translation)}</div>`;
                 html += `</div>`;
+            } else if (seg.key != null && seg.original) {
+                html += `<div class="seg-block"><div class="seg-provisional">${this._furi(seg.original)}</div></div>`;
             }
-            // Skip 'original' segments in single mode — wait for translation
         }
 
         if (this.provisionalText) {
@@ -521,6 +536,9 @@ export class TranscriptUI {
                 srcHtml += `<div class="seg-text pending">${this._furi(seg.original)}</div>`;
                 tgtHtml += speakerHtml ? '<div class="speaker-label">&nbsp;</div>' : '';
                 tgtHtml += `<div class="seg-text pending">...</div>`;
+            } else if (seg.status === 'source-only' && seg.original) {
+                srcHtml += speakerHtml + langHtml;
+                srcHtml += `<div class="seg-text">${this._furi(seg.original)}</div>`;
             }
         }
 
@@ -638,14 +656,14 @@ export class TranscriptUI {
 
         // Remove originals older than STALE_MS
         this.segments = this.segments.filter(seg => {
-            if (seg.status === 'original' && (now - seg.createdAt) > STALE_MS) {
+            if (seg.status === 'original' && seg.key == null && (now - seg.createdAt) > STALE_MS) {
                 return false; // drop stale
             }
             return true;
         });
 
         // If still too many pending originals, drop oldest
-        let pending = this.segments.filter(s => s.status === 'original');
+        let pending = this.segments.filter(s => s.status === 'original' && s.key == null);
         while (pending.length > MAX_PENDING) {
             const oldest = pending.shift();
             const idx = this.segments.indexOf(oldest);

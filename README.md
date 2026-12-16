@@ -132,7 +132,7 @@ Source language must be picked explicitly (auto-detect is disabled on this engin
 
 ### 🖥️ Local Mode (Apple Silicon only)
 
-Experimental offline mode using MLX + Whisper + Gemma — runs 100% on-device. JA/EN/ZH/KO → VI/EN.
+Offline mode shows live transcription from Nemotron Streaming 0.6B (8-bit) and translates completed phrases with TranslateGemma 4B (4-bit). Select Japanese as the source to use streaming for Japanese speech. Auto-detect and languages outside the streaming options use Qwen3-ASR 1.7B (8-bit). It requires macOS 14 or later and native Apple Silicon Python 3.11+. The first run needs an internet connection to install dependencies and download about 6 GB of models. Inference then runs on-device.
 
 ---
 
@@ -155,7 +155,7 @@ Experimental offline mode using MLX + Whisper + Gemma — runs 100% on-device. J
 - **[cpal](https://github.com/RustAudio/cpal)** — Cross-platform microphone
 - **[Soniox](https://soniox.com)** — Real-time STT + translation
 - **[OpenAI Realtime Translate](https://platform.openai.com/docs/guides/realtime)** — `gpt-realtime-translate` (text + native voice)
-- **[MLX](https://github.com/ml-explore/mlx)** — On-device Whisper + Gemma for offline mode
+- **[MLX](https://github.com/ml-explore/mlx)** — On-device Nemotron, Qwen3-ASR, and TranslateGemma for offline mode
 - **[Piper](https://github.com/rhasspy/piper) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** — Local offline neural TTS (on-device, no network)
 - **[Edge TTS](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/index-text-to-speech)** — Free neural TTS (default)
 - **[Google Cloud TTS](https://cloud.google.com/text-to-speech)** — Chirp 3 HD (near-human quality)

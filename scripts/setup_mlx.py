@@ -18,6 +18,11 @@ import subprocess
 import sys
 import argparse
 import shutil
+import fcntl
+
+from local_models import ASR_MODEL, FALLBACK_ASR_MODEL, TRANSLATION_MODEL
+
+SETUP_VERSION = 4
 
 
 def emit(data):
@@ -49,14 +54,14 @@ def is_setup_complete(env_dir):
     try:
         with open(marker) as f:
             data = json.load(f)
-            return data.get("version") == 2  # Bump this on dependency changes
+            return data.get("version") == SETUP_VERSION
     except Exception:
         return False
 
 
-def check_system_python():
-    """Find a suitable Python 3.10+ for creating venv."""
-    candidates = [
+def check_system_python(candidates=None):
+    """Find a native Apple Silicon Python 3.11+."""
+    candidates = candidates or [
         "/opt/homebrew/bin/python3",
         "/usr/local/bin/python3",
         shutil.which("python3"),
@@ -65,14 +70,14 @@ def check_system_python():
         if path and os.path.exists(path):
             try:
                 result = subprocess.run(
-                    [path, "--version"],
-                    capture_output=True, text=True, timeout=5
+                    [path, "-c", "import platform; print(platform.machine(), platform.python_version())"],
+                    capture_output=True, text=True, timeout=5, check=True,
                 )
-                version = result.stdout.strip().split()[-1]
+                machine, version = result.stdout.strip().split()
                 major, minor = map(int, version.split(".")[:2])
-                if major >= 3 and minor >= 10:
+                if machine == "arm64" and (major, minor) >= (3, 11):
                     return path, version
-            except Exception:
+            except (OSError, ValueError, subprocess.SubprocessError):
                 continue
     return None, None
 
@@ -90,50 +95,21 @@ def create_venv(python_path, env_dir):
     if result.returncode != 0:
         raise RuntimeError(f"Failed to create venv: {result.stderr}")
 
-    # Upgrade pip
-    venv_pip = os.path.join(env_dir, "bin", "pip3")
-    subprocess.run(
-        [venv_pip, "install", "--upgrade", "pip"],
-        capture_output=True, text=True, timeout=120
-    )
-
     emit({"type": "progress", "step": "venv", "message": "Python environment created ✓", "done": True})
 
 
 def install_packages(env_dir):
     """Install required Python packages."""
-    venv_pip = os.path.join(env_dir, "bin", "pip3")
-
-    packages = [
-        ("numpy", "Array processing"),
-        ("mlx", "Apple Silicon ML framework"),
-        ("mlx-lm", "LLM inference"),
-        ("mlx-whisper", "Whisper ASR"),
-    ]
-
-    total = len(packages)
-    for i, (pkg, desc) in enumerate(packages):
-        emit({
-            "type": "progress",
-            "step": "packages",
-            "message": f"Installing {pkg} ({i+1}/{total})... {desc}",
-            "progress": (i / total) * 100,
-        })
-
-        result = subprocess.run(
-            [venv_pip, "install", pkg],
-            capture_output=True, text=True, timeout=300
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"Failed to install {pkg}: {result.stderr[:500]}")
-
-    emit({
-        "type": "progress",
-        "step": "packages",
-        "message": "All packages installed ✓",
-        "progress": 100,
-        "done": True,
-    })
+    venv_python = os.path.join(env_dir, "bin", "python3")
+    emit({"type": "progress", "step": "packages", "message": "Installing MLX Audio and MLX LM..."})
+    result = subprocess.run(
+        [venv_python, "-m", "pip", "install", "mlx-audio==0.6.12", "mlx-lm==0.32.2"],
+        capture_output=True, text=True, timeout=600,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Failed to install MLX packages: {result.stderr[-1200:]}")
+    emit({"type": "progress", "step": "packages", "message": "MLX packages installed",
+          "progress": 100, "done": True})
 
 
 def download_models(env_dir):
@@ -141,36 +117,28 @@ def download_models(env_dir):
     venv_python = os.path.join(env_dir, "bin", "python3")
 
     models = [
-        ("mlx-community/whisper-large-v3-turbo", "Whisper ASR (~1.5GB)"),
-        ("mlx-community/gemma-3-4b-it-qat-4bit", "Gemma Translation (~3GB)"),
+        (ASR_MODEL, "Nemotron Streaming 0.6B"),
+        (FALLBACK_ASR_MODEL, "Qwen3-ASR 1.7B for auto-detect and additional languages"),
+        (TRANSLATION_MODEL, "TranslateGemma 4B"),
     ]
 
-    total = len(models)
-    for i, (model_id, desc) in enumerate(models):
+    script = (
+        "import sys; from huggingface_hub import snapshot_download; "
+        "snapshot_download(sys.argv[1], revision=sys.argv[2])"
+    )
+    for index, ((model_id, revision), name) in enumerate(models):
         emit({
             "type": "progress",
             "step": "models",
-            "message": f"Downloading {desc} ({i+1}/{total})...",
-            "progress": (i / total) * 100,
+            "message": f"Downloading {name} ({index + 1}/{len(models)})...",
+            "progress": index / len(models) * 100,
         })
-
-        # Use huggingface_hub to download
-        script = f"""
-import sys
-try:
-    from huggingface_hub import snapshot_download
-    snapshot_download("{model_id}")
-    print("OK", flush=True)
-except Exception as e:
-    print(f"ERROR: {{e}}", file=sys.stderr, flush=True)
-    sys.exit(1)
-"""
         result = subprocess.run(
-            [venv_python, "-c", script],
-            capture_output=True, text=True, timeout=1800  # 30 min timeout
+            [venv_python, "-c", script, model_id, revision],
+            capture_output=True, text=True, timeout=1800,
         )
         if result.returncode != 0:
-            raise RuntimeError(f"Failed to download {model_id}: {result.stderr[:500]}")
+            raise RuntimeError(f"Failed to download {model_id}: {result.stderr[-1200:]}")
 
     emit({
         "type": "progress",
@@ -184,15 +152,38 @@ except Exception as e:
 def write_marker(env_dir):
     """Write setup-complete marker file."""
     marker = get_marker_path(env_dir)
-    with open(marker, "w") as f:
+    pending = marker + ".tmp"
+    with open(pending, "w") as f:
         json.dump({
-            "version": 2,
+            "version": SETUP_VERSION,
             "python": os.path.join(env_dir, "bin", "python3"),
-            "models": [
-                "mlx-community/whisper-large-v3-turbo",
-                "mlx-community/gemma-3-4b-it-qat-4bit",
-            ],
+            "models": [ASR_MODEL[0], FALLBACK_ASR_MODEL[0], TRANSLATION_MODEL[0]],
         }, f, indent=2)
+    os.replace(pending, marker)
+
+
+def setup(env_dir):
+    """Serialize upgrades without placing the lock inside the rebuilt venv."""
+    os.makedirs(os.path.dirname(os.path.abspath(env_dir)), exist_ok=True)
+    with open(env_dir + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if is_setup_complete(env_dir):
+            return
+        python_path, python_version = check_system_python()
+        if not python_path:
+            raise RuntimeError(
+                "Apple Silicon Python 3.11+ is required. Install it via Homebrew: brew install python"
+            )
+        emit({"type": "progress", "step": "check",
+              "message": f"Found Python {python_version} at {python_path}"})
+        venv_python = os.path.join(env_dir, "bin", "python3")
+        if check_system_python([venv_python])[0]:
+            emit({"type": "progress", "step": "venv", "message": "Reusing MLX environment", "done": True})
+        else:
+            create_venv(python_path, env_dir)
+        install_packages(env_dir)
+        download_models(env_dir)
+        write_marker(env_dir)
 
 
 def main():
@@ -201,7 +192,7 @@ def main():
     parser.add_argument("--env-dir", default=None, help="Custom venv directory")
     args = parser.parse_args()
 
-    env_dir = args.env_dir or get_default_env_dir()
+    env_dir = os.path.abspath(args.env_dir or get_default_env_dir())
 
     if args.check:
         if is_setup_complete(env_dir):
@@ -216,25 +207,7 @@ def main():
     emit({"type": "start", "message": "Starting MLX setup...", "env_dir": env_dir})
 
     try:
-        # Step 1: Check system Python
-        python_path, python_version = check_system_python()
-        if not python_path:
-            emit({"type": "error", "message": "Python 3.10+ not found. Please install Python via Homebrew: brew install python"})
-            sys.exit(1)
-
-        emit({"type": "progress", "step": "check", "message": f"Found Python {python_version} at {python_path} ✓"})
-
-        # Step 2: Create venv
-        create_venv(python_path, env_dir)
-
-        # Step 3: Install packages
-        install_packages(env_dir)
-
-        # Step 4: Download models
-        download_models(env_dir)
-
-        # Step 5: Write marker
-        write_marker(env_dir)
+        setup(env_dir)
 
         emit({
             "type": "complete",
