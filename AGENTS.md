@@ -13,11 +13,13 @@ My Translator is a Tauri 2 desktop app for real-time speech transcription and tr
 
 ## Build a local macOS app
 
+Run `npm run setup:signing` once on each Mac. It creates a self-signed certificate in the login keychain and sets `APP_IDENTIFIER` and `APP_SIGNING_IDENTITY` in `.env`. macOS then keeps microphone and screen recording permissions across rebuilds. Never commit the certificate's private key.
+
 ```sh
 APP_IDENTIFIER=com.personal.translator.dev npm run build:dev -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
 ```
 
-This creates an ad-hoc signed `MyTranslator Dev.app` under `src-tauri/target/release/bundle/macos/`. The config override skips updater artifacts, which require a separate signing key. The distribution build uses `npm run build` and the production signing configuration.
+This creates `MyTranslator Dev.app` under `src-tauri/target/release/bundle/macos/`. Without the certificate, the app is ad-hoc signed and macOS asks for permissions again after each rebuild. The config override skips updater artifacts, which require a separate signing key. The distribution build uses `npm run build` and the production signing configuration.
 
 ## Where to work
 

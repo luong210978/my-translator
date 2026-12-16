@@ -10,6 +10,7 @@
     "dev:web": "npx serve src -p 3111",
     "build": "tauri build",
     "build:dev": "node scripts/tauri-with-env.mjs build",
+    "setup:signing": "bash scripts/setup-dev-signing.sh",
     "lint": "cd src-tauri && cargo clippy",
     "format": "cd src-tauri && cargo fmt"
   },
