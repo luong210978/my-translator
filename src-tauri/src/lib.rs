@@ -75,15 +75,6 @@ pub fn run() {
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.handle().plugin(tauri_plugin_process::init())?;
             }
-            // Dev builds (compiled with the `devtools` feature): auto-open the WebView
-            // inspector so JS/console errors are visible. Never compiled into release.
-            #[cfg(feature = "devtools")]
-            {
-                use tauri::Manager;
-                if let Some(win) = app.get_webview_window("main") {
-                    win.open_devtools();
-                }
-            }
             Ok(())
         })
         .manage(SettingsState(Mutex::new(initial_settings)))
