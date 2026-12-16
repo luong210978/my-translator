@@ -64,6 +64,7 @@ def check_system_python(candidates=None):
     candidates = candidates or [
         "/opt/homebrew/bin/python3",
         "/usr/local/bin/python3",
+        os.path.expanduser("~/.local/bin/python3"),  # uv
         shutil.which("python3"),
     ]
     for path in candidates:
