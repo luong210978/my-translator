@@ -10,7 +10,7 @@ Hướng dẫn từng bước cài đặt và sử dụng **My Translator** trê
 - **Soniox** (khuyên dùng): API key của [Soniox](https://soniox.com) (trả theo dùng, ~$0.12/giờ)
 - **OpenAI Realtime** (cao cấp): API key của [OpenAI](https://platform.openai.com) (~$4/giờ — đắt hơn nhiều, nhưng có sẵn giọng nói dịch)
 - **Qwen LiveTranslate Flash** (miễn phí preview): API key DashScope từ [Alibaba Cloud Model Studio](https://bailian.console.alibabacloud.com) (region **Singapore**, 60+ ngôn ngữ, nhanh nhất, text-only)
-- **Chế độ Local**: ~5 GB dung lượng ổ cứng (cho mô hình AI, tải một lần)
+- **Chế độ Local**: ~3.5 GB dung lượng ổ cứng (cho mô hình AI, tải một lần)
 - **Thuyết minh TTS** (tuỳ chọn, dành cho engine text): Xem [Hướng dẫn TTS](tts_guide_vi.md)
 
 ---
@@ -153,7 +153,7 @@ Qwen LiveTranslate Flash (Alibaba DashScope) là engine **miễn phí trong giai
 
 6. Bấm **Save & Close**
 
-> **Local** yêu cầu Python 3.11+ và máy Apple Silicon (M1+, ~5 GB ổ cứng) hoặc Windows 64-bit (~2.5 GB ổ cứng). Model tự tải lần đầu.
+> **Local** yêu cầu Python 3.11+ và máy Apple Silicon (M1+, ~3.5 GB ổ cứng) hoặc Windows 64-bit (~2.5 GB ổ cứng). Model tự tải lần đầu.
 >
 > **OpenAI Realtime** hỗ trợ 13 ngôn ngữ đích: en, es, pt, fr, de, it, ru, hi, id, vi, ja, ko, zh. Cho tiếng Thái hoặc các ngôn ngữ khác, dùng Soniox. Tuỳ chọn TTS tự động bị tắt khi chọn OpenAI Realtime (giọng nói đã có sẵn từ model).
 

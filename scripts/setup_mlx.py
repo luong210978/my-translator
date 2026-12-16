@@ -20,7 +20,7 @@ import argparse
 import shutil
 import fcntl
 
-from local_models import ASR_MODEL, FALLBACK_ASR_MODEL, TRANSLATION_MODEL
+from local_models import ASR_MODEL, TRANSLATION_MODEL
 
 SETUP_VERSION = 5
 
@@ -119,7 +119,6 @@ def download_models(env_dir):
 
     models = [
         (ASR_MODEL, "Nemotron Streaming 0.6B"),
-        (FALLBACK_ASR_MODEL, "Qwen3-ASR 1.7B for auto-detect and additional languages"),
         (TRANSLATION_MODEL, "Hy-MT3 1.8B"),
     ]
 
@@ -158,7 +157,7 @@ def write_marker(env_dir):
         json.dump({
             "version": SETUP_VERSION,
             "python": os.path.join(env_dir, "bin", "python3"),
-            "models": [ASR_MODEL[0], FALLBACK_ASR_MODEL[0], TRANSLATION_MODEL[0]],
+            "models": [ASR_MODEL[0], TRANSLATION_MODEL[0]],
         }, f, indent=2)
     os.replace(pending, marker)
 

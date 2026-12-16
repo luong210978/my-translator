@@ -9,7 +9,7 @@ Step-by-step guide to install and use **My Translator** on macOS.
 - macOS 13 or later (Apple Silicon — M1/M2/M3/M4)
 - **Soniox mode** (recommended): [Soniox](https://soniox.com) API key (pay-per-use, ~$0.12/hour)
 - **OpenAI Realtime mode** (premium): [OpenAI](https://platform.openai.com) API key (~$4/hour — much pricier, but returns native translated voice)
-- **Local mode**: ~5 GB free disk space (for AI models, one-time download)
+- **Local mode**: ~3.5 GB free disk space (for AI models, one-time download)
 - **TTS narration** (optional, text engines only): See [TTS Guide](tts_guide.md) for provider options
 
 ---
@@ -152,7 +152,7 @@ Qwen LiveTranslate Flash (Alibaba DashScope) is the **free preview** engine — 
 
 6. Click **Save & Close**
 
-> **Local** requires Python 3.11+ and either Apple Silicon (M1+, ~5 GB disk) or 64-bit Windows (~2.5 GB disk). Models are downloaded automatically on first use.
+> **Local** requires Python 3.11+ and either Apple Silicon (M1+, ~3.5 GB disk) or 64-bit Windows (~2.5 GB disk). Models are downloaded automatically on first use.
 >
 > **OpenAI Realtime** supports 13 target languages: en, es, pt, fr, de, it, ru, hi, id, vi, ja, ko, zh. For Thai or other languages, use Soniox. The custom TTS toggle is automatically disabled while OpenAI Realtime is selected (audio comes from the model itself).
 

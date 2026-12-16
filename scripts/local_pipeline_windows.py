@@ -193,15 +193,9 @@ class AsrModel:
 
 
 class WindowsPipeline(LocalPipeline):
-    def __init__(self, source_lang="ja", target_lang="vi", **options):
-        super().__init__(source_lang, target_lang, **options)
+    def __init__(self, source_lang="ja", target_lang="vi"):
+        super().__init__(source_lang, target_lang)
         self.levels = deque(maxlen=100)  # ten seconds of 100 ms blocks
-        if source_lang == "auto":
-            self.streaming_locale = "auto"
-        elif source_lang == "no":
-            self.source_lang, self.streaming_locale = "nb", "nb-NO"
-        elif self.streaming_locale is None:
-            raise ValueError(f"Offline mode on Windows does not support this source language: {source_lang}")
 
     def _load_models(self):
         emit({"type": "status", "message": "Loading Nemotron Streaming 0.6B..."})

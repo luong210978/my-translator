@@ -132,10 +132,10 @@ Source language must be picked explicitly (auto-detect is disabled on this engin
 
 ### 🖥️ Local Mode (Apple Silicon and Windows)
 
-Offline mode shows live transcription from Nemotron Streaming 0.6B and translates completed phrases with Hy-MT3 1.8B. The first run needs an internet connection to install dependencies and download the models. Inference then runs on-device.
+Offline mode shows live transcription from Nemotron Streaming 0.6B and translates completed phrases with Hy-MT3 1.8B. Choose a source language or use auto-detect. Source languages are limited to those Nemotron supports. The first run needs an internet connection to install dependencies and download the models. Inference then runs on-device.
 
-- **macOS:** runs on MLX. Requires macOS 14 or later and native Apple Silicon Python 3.11+. Downloads about 5 GB. Select Japanese as the source to use streaming for Japanese speech. Auto-detect and languages outside the streaming options use Qwen3-ASR 1.7B.
-- **Windows:** runs Nemotron on ONNX Runtime and Hy-MT3 on llama.cpp (Vulkan GPU, or CPU). Requires 64-bit Python 3.11+. Downloads about 2.2 GB. Source languages are limited to those Nemotron supports.
+- **macOS:** runs on MLX. Requires macOS 14 or later and native Apple Silicon Python 3.11+. Downloads about 2.5 GB of models.
+- **Windows:** runs Nemotron on ONNX Runtime and Hy-MT3 on llama.cpp (Vulkan GPU, or CPU). Requires 64-bit Python 3.11+. Downloads about 2.2 GB.
 
 ---
 
@@ -158,7 +158,7 @@ Offline mode shows live transcription from Nemotron Streaming 0.6B and translate
 - **[cpal](https://github.com/RustAudio/cpal)** — Cross-platform microphone
 - **[Soniox](https://soniox.com)** — Real-time STT + translation
 - **[OpenAI Realtime Translate](https://platform.openai.com/docs/guides/realtime)** — `gpt-realtime-translate` (text + native voice)
-- **[MLX](https://github.com/ml-explore/mlx)** — On-device Nemotron, Qwen3-ASR, and Hy-MT3 for offline mode on macOS
+- **[MLX](https://github.com/ml-explore/mlx)** — On-device Nemotron and Hy-MT3 for offline mode on macOS
 - **[ONNX Runtime GenAI](https://github.com/microsoft/onnxruntime-genai)** and **[llama.cpp](https://github.com/ggml-org/llama.cpp)** — On-device Nemotron and Hy-MT3 for offline mode on Windows
 - **[Piper](https://github.com/rhasspy/piper) via [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** — Local offline neural TTS (on-device, no network)
 - **[Edge TTS](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/index-text-to-speech)** — Free neural TTS (default)

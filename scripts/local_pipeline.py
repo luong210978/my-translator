@@ -24,7 +24,7 @@ from queue import SimpleQueue
 import numpy as np
 
 from local_models import (
-    ASR_MODEL, FALLBACK_ASR_MODEL, LANGUAGE_NAMES, TRANSLATION_MODEL, translation_prompt,
+    ASR_MODEL, LANGUAGE_NAMES, TRANSLATION_MODEL, translation_prompt,
 )
 
 # Suppress warnings
@@ -41,19 +41,6 @@ def emit(data):
     print(json.dumps(data, ensure_ascii=False), flush=True)
 
 
-# Qwen returns language names, while the app uses language codes.
-LANGUAGE_CODES = {
-    "arabic": "ar", "cantonese": "yue", "chinese": "zh", "czech": "cs",
-    "danish": "da", "dutch": "nl", "english": "en", "filipino": "tl",
-    "finnish": "fi", "french": "fr", "german": "de", "greek": "el",
-    "hindi": "hi", "hungarian": "hu", "indonesian": "id", "italian": "it",
-    "japanese": "ja", "korean": "ko", "macedonian": "mk", "malay": "ms",
-    "persian": "fa", "polish": "pl", "portuguese": "pt", "romanian": "ro",
-    "russian": "ru", "spanish": "es", "swedish": "sv", "thai": "th",
-    "turkish": "tr", "vietnamese": "vi",
-}
-
-
 STREAMING_LOCALES = dict(
     (locale.split("-")[0], locale)
     for locale in (
@@ -68,23 +55,17 @@ JAPANESE_CLAUSE_END = re.compile(r"、|(?<!\d)[,，]")
 MIN_JAPANESE_CLAUSE_CHARS = 12
 
 
-def asr_language_code(language):
-    if isinstance(language, list):
-        language = next((item for item in language if item), None)
-    if not language:
-        return None
-    language = language.lower()
-    if language in STREAMING_LOCALES or language in LANGUAGE_CODES.values():
-        return language
-    return LANGUAGE_CODES.get(language)
-
-
 class LocalPipeline:
-    def __init__(self, source_lang="ja", target_lang="vi", chunk_seconds=7, stride_seconds=5):
+    def __init__(self, source_lang="ja", target_lang="vi"):
         if target_lang not in LANGUAGE_NAMES:
             raise ValueError(f"Offline mode does not support this target language: {target_lang}")
-        self.source_lang = asr_language_code(source_lang)
-        self.streaming_locale = STREAMING_LOCALES.get(self.source_lang)
+        if source_lang == "auto":
+            self.source_lang, self.streaming_locale = None, "auto"
+        else:
+            self.source_lang = "nb" if source_lang == "no" else source_lang
+            self.streaming_locale = STREAMING_LOCALES.get(self.source_lang)
+            if self.streaming_locale is None:
+                raise ValueError(f"Offline mode does not support this source language: {source_lang}")
         self.target_lang = target_lang
         self.translation_queue = SimpleQueue()
         self.segment_id = 0
@@ -96,20 +77,14 @@ class LocalPipeline:
         self.audio_ready = threading.Condition()
         self.eof = False
 
-        self.chunk_bytes = chunk_seconds * self.sample_rate * self.bytes_per_sample
-        self.stride_bytes = stride_seconds * self.sample_rate * self.bytes_per_sample
-        self.prev_text = ""
-
     def _load_models(self):
         from huggingface_hub import snapshot_download
         from mlx_audio.stt import load as load_asr
         from mlx_lm import load
 
-        checkpoint = ASR_MODEL if self.streaming_locale else FALLBACK_ASR_MODEL
-        name = "Nemotron Streaming 0.6B" if self.streaming_locale else "Qwen3-ASR 1.7B"
-        emit({"type": "status", "message": f"Loading {name}..."})
+        emit({"type": "status", "message": "Loading Nemotron Streaming 0.6B..."})
         self.asr_model = load_asr(snapshot_download(
-            checkpoint[0], revision=checkpoint[1], local_files_only=True,
+            ASR_MODEL[0], revision=ASR_MODEL[1], local_files_only=True,
         ))
 
         emit({"type": "status", "message": "Loading Hy-MT3 1.8B..."})
@@ -120,11 +95,6 @@ class LocalPipeline:
         emit({"type": "status", "message": "Warming up local translator..."})
         self._generate(translation_prompt("テスト", self.target_lang))
         emit({"type": "ready"})
-
-    def _transcribe(self, audio):
-        result = self.asr_model.generate(audio, language=self.source_lang, max_tokens=256)
-        language = asr_language_code(result.language) or self.source_lang
-        return result.text.strip(), language
 
     def _generate(self, prompt):
         from mlx_lm import generate
@@ -143,50 +113,6 @@ class LocalPipeline:
         if source_lang == self.target_lang:
             return text
         return " ".join(self._generate(translation_prompt(text, self.target_lang)).split())
-
-    def _dedup_transcript(self, text):
-        """Remove overlapping text from previous transcript chunk."""
-        if not self.prev_text or not text:
-            return text
-
-        prev = self.prev_text
-        # Find longest suffix of prev_text that matches a prefix of text
-        # Use character-level matching for Japanese (no spaces between words)
-        best_overlap = 0
-        min_overlap = 3  # At least 3 chars to count as overlap
-        max_check = min(len(prev), len(text), 100)  # Don't check too far
-
-        for length in range(min_overlap, max_check + 1):
-            if prev[-length:] == text[:length]:
-                best_overlap = length
-
-        if best_overlap >= min_overlap:
-            return text[best_overlap:].strip()
-
-        return text
-
-    def _process_chunk(self, pcm_bytes):
-        """Process one audio chunk: transcribe → emit original → translate → emit translation."""
-        # Check if audio has actual content (not silence)
-        samples = np.frombuffer(pcm_bytes, dtype=np.int16)
-        rms = np.sqrt(np.mean(samples.astype(np.float32) ** 2))
-        if rms < 100:  # Silence threshold
-            return
-
-        t1 = time.monotonic()
-        text, lang = self._transcribe(samples.astype(np.float32) / 32768.0)
-        t_asr = time.monotonic() - t1
-
-        if not text or text == self.prev_text:
-            return
-
-        new_text = self._dedup_transcript(text)
-        self.prev_text = text
-        if not new_text:
-            return
-
-        log(f"ASR={t_asr:.2f}s")
-        self._commit(new_text, lang)
 
     def _commit(self, text, language):
         text = text.strip()
@@ -303,24 +229,6 @@ class LocalPipeline:
                 del self.audio_buffer[:available]
             yield chunk
 
-    def _run_buffered(self):
-        overlap_bytes = 0
-
-        while True:
-            with self.audio_ready:
-                self.audio_ready.wait_for(lambda: self.eof or len(self.audio_buffer) >= self.chunk_bytes)
-                if len(self.audio_buffer) >= self.chunk_bytes:
-                    chunk = bytes(self.audio_buffer[:self.chunk_bytes])
-                    del self.audio_buffer[:self.stride_bytes]
-                    overlap_bytes = self.chunk_bytes - self.stride_bytes
-                else:
-                    size = len(self.audio_buffer) // self.bytes_per_sample * self.bytes_per_sample
-                    if size - overlap_bytes < self.sample_rate * self.bytes_per_sample:
-                        break
-                    chunk = bytes(self.audio_buffer[:size])
-                    self.audio_buffer.clear()
-            self._process_chunk(chunk)
-
     def _run_with_translator(self, transcribe):
         self._load_models()
         worker = threading.Thread(target=self._translate_pending, daemon=True)
@@ -334,10 +242,7 @@ class LocalPipeline:
 
     def run(self):
         threading.Thread(target=self.stdin_reader, daemon=True).start()
-        if self.streaming_locale:
-            self._run_with_translator(lambda: self._run_streaming(self._pcm_chunks(3200)))
-        else:
-            self._run_with_translator(self._run_buffered)
+        self._run_with_translator(lambda: self._run_streaming(self._pcm_chunks(3200)))
 
     def test_file(self, path):
         with wave.open(path, "r") as audio:
@@ -346,11 +251,8 @@ class LocalPipeline:
             ):
                 raise ValueError("Test audio must be a 16 kHz mono 16-bit PCM WAV")
             pcm = audio.readframes(audio.getnframes())
-        if self.streaming_locale:
-            chunks = (pcm[index:index + 3200] for index in range(0, len(pcm), 3200))
-            self._run_with_translator(lambda: self._run_streaming(chunks))
-        else:
-            self._run_with_translator(lambda: self._process_chunk(pcm))
+        chunks = (pcm[index:index + 3200] for index in range(0, len(pcm), 3200))
+        self._run_with_translator(lambda: self._run_streaming(chunks))
 
 
 def main(pipeline_class=LocalPipeline):
@@ -359,20 +261,14 @@ def main(pipeline_class=LocalPipeline):
     parser = argparse.ArgumentParser(description="Local translation pipeline")
     parser.add_argument("--source-lang", default="ja", help="Source language code, or auto")
     parser.add_argument("--target-lang", default="vi", help="Target language code")
-    parser.add_argument("--chunk-seconds", type=int, default=7, help="Audio window in seconds")
-    parser.add_argument("--stride-seconds", type=int, default=5, help="Step between audio windows")
     parser.add_argument("--test", action="store_true", help="Translate one complete WAV file")
     parser.add_argument("--test-file", default="/tmp/test_japanese.wav", help="Test audio file")
     args = parser.parse_args()
-    if not 0 < args.stride_seconds <= args.chunk_seconds:
-        parser.error("The stride must be positive and no longer than the audio window")
 
     try:
         pipeline = pipeline_class(
             source_lang=args.source_lang,
             target_lang=args.target_lang,
-            chunk_seconds=args.chunk_seconds,
-            stride_seconds=args.stride_seconds,
         )
         if args.test:
             pipeline.test_file(args.test_file)

@@ -2039,7 +2039,7 @@ class App {
             soniox: 'Cloud · 70+ languages · ~$0.12/hr',
             local: this.isWindows
                 ? 'Offline · Nemotron + Hy-MT3 · needs Python 3.11+ · ~2.2GB one-time download'
-                : 'Offline · Nemotron / Qwen3-ASR + Hy-MT3',
+                : 'Offline · Nemotron + Hy-MT3',
             openai: 'Cloud · 13 languages · text-only captions',
             qwen: 'Cloud · 60+ languages · text-only · free preview · pick a source language',
         };
@@ -2631,7 +2631,7 @@ class App {
             const checkResult = await invoke('check_mlx_setup');
             const status = JSON.parse(checkResult);
             if (!status.ready) {
-                this._showToast(`Setting up local models (one-time, ~${this.isWindows ? '2.2' : '5'}GB)...`, 'success');
+                this._showToast(`Setting up local models (one-time, ~${this.isWindows ? '2.2' : '2.5'}GB)...`, 'success');
                 this.transcriptUI.showStatusMessage('Downloading local models (one-time setup)...');
                 await this._runMlxSetup();
             }
@@ -3092,7 +3092,7 @@ class App {
         const mode = this.sessionMode || 'one_way';
 
         const content = this.transcriptUI.getFullSessionText({
-            model: this.translationMode === 'soniox' ? 'Soniox Cloud API' : this.isWindows ? 'Local Nemotron + Hy-MT3' : 'Local Nemotron / Qwen3-ASR + Hy-MT3',
+            model: this.translationMode === 'soniox' ? 'Soniox Cloud API' : 'Local Nemotron + Hy-MT3',
             sourceLang,
             targetLang,
             duration,
