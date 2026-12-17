@@ -20,6 +20,7 @@ const DEFAULT_SETTINGS = {
   dual_view: false,
   font_color: '#ffffff',
   translation_mode: 'soniox',
+  local_fast_asr: false,
   custom_context: null,
   elevenlabs_api_key: '',
   tts_enabled: false,

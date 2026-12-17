@@ -108,22 +108,35 @@ class Translator:
                     if time.monotonic() > deadline:
                         raise RuntimeError("llama-server did not become ready") from None
                     time.sleep(0.2)
-            self.generate(translation_prompt("テスト", "vi"))
+            for _ in self.generate_chunks(translation_prompt("テスト", "vi")):
+                pass
         except (OSError, RuntimeError) as error:
             self.process.kill()
             raise RuntimeError(f"Translator failed to start: {error}") from error
 
-    def generate(self, prompt):
+    def generate_chunks(self, prompt, max_tokens=192):
         request = urllib.request.Request(
             self.url + "/v1/chat/completions",
             json.dumps({
                 "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 192, "temperature": 0, "repeat_penalty": 1.05,
+                "max_tokens": max_tokens, "temperature": 0, "repeat_penalty": 1.05, "stream": True,
             }).encode(),
             {"Content-Type": "application/json", "Authorization": f"Bearer {self.key}"},
         )
         with urllib.request.urlopen(request, timeout=60) as response:
-            return json.load(response)["choices"][0]["message"]["content"]
+            for line in response:
+                if not line.startswith(b"data:"):
+                    continue
+                payload = line[5:].strip()
+                if payload == b"[DONE]":
+                    return
+                chunk = json.loads(payload)
+                if "error" in chunk:
+                    raise RuntimeError(str(chunk["error"]))
+                for choice in chunk.get("choices", []):
+                    if text := choice.get("delta", {}).get("content"):
+                        yield text
+            raise RuntimeError("Translator stream ended before completion")
 
 
 class AsrSession:
@@ -202,6 +215,7 @@ class WindowsPipeline(LocalPipeline):
         self.asr_model = AsrModel(os.path.join(ENGINE_DIR, *ASR_DIR.split("/")))
         emit({"type": "status", "message": "Loading Hy-MT3 1.8B..."})
         self.translator = Translator()
+        self._load_speakers(ENGINE_DIR)
         emit({"type": "ready"})
 
     def _is_speech(self, samples):
@@ -232,8 +246,8 @@ class WindowsPipeline(LocalPipeline):
             timeout = 0.4 if arrived else 0.1
             yield chunk if arrived else chunk.ljust(size, b"\0")
 
-    def _generate(self, prompt):
-        return self.translator.generate(prompt)
+    def _generate_chunks(self, prompt, max_tokens=192):
+        yield from self.translator.generate_chunks(prompt, max_tokens=max_tokens)
 
 
 if __name__ == "__main__":

@@ -847,6 +847,7 @@ class App {
         document.getElementById('select-source-lang').value = s.source_language || 'auto';
         document.getElementById('select-target-lang').value = s.target_language || 'vi';
         document.getElementById('select-translation-mode').value = s.translation_mode || 'soniox';
+        document.getElementById('check-local-fast-asr').checked = s.local_fast_asr;
         this._updateModeUI(s.translation_mode || 'soniox');
         this._refreshKeyStatus();
 
@@ -990,6 +991,7 @@ class App {
             source_language: document.getElementById('select-source-lang').value,
             target_language: document.getElementById('select-target-lang').value,
             translation_mode: document.getElementById('select-translation-mode').value,
+            local_fast_asr: document.getElementById('check-local-fast-asr').checked,
             translation_type: document.getElementById('select-translation-type')?.value || 'one_way',
             language_a: document.getElementById('select-lang-a')?.value || 'ja',
             language_b: document.getElementById('select-lang-b')?.value || 'vi',
@@ -2084,6 +2086,8 @@ class App {
         if (hintLocal) hintLocal.style.display = 'none';
         if (hintOpenAi) hintOpenAi.style.display = 'none';
         if (hintQwen) hintQwen.style.display = 'none';
+        const sectionLocalAsr = document.getElementById('section-local-asr');
+        sectionLocalAsr.style.display = isLocal && this.localSupported && !this.isWindows ? '' : 'none';
 
         const costWarning = document.getElementById('openai-cost-warning');
         if (costWarning) costWarning.style.display = isOpenAi ? '' : 'none';
@@ -2619,6 +2623,9 @@ class App {
     async _startLocalMode(settings) {
         console.log('[App] Starting Local mode...');
         this.transcriptUI.provider = 'soniox';
+        if (['auto', 'ja'].includes(settings.source_language || 'auto') || settings.target_language === 'ja') {
+            this.transcriptUI.prepareFurigana();
+        }
         this._updateStatus('connecting');
 
         // Step 0: Check audio permission FIRST (before loading models)
@@ -2644,7 +2651,7 @@ class App {
             const checkResult = await invoke('check_mlx_setup');
             const status = JSON.parse(checkResult);
             if (!status.ready) {
-                this._showToast(`Setting up local models (one-time, ~${this.isWindows ? '2.2' : '2.5'}GB)...`, 'success');
+                this._showToast('Setting up local models (one-time)...', 'success');
                 this.transcriptUI.showStatusMessage('Downloading local models (one-time setup)...');
                 await this._runMlxSetup();
             }
@@ -2685,6 +2692,7 @@ class App {
             await invoke('start_local_pipeline', {
                 sourceLang: settings.source_language || 'auto',
                 targetLang: settings.target_language || 'vi',
+                fastAsr: settings.local_fast_asr,
                 channel: this.localPipelineChannel,
             });
             console.log('[App] Local pipeline spawned');
@@ -2717,6 +2725,7 @@ class App {
             await invoke('start_capture', {
                 source: this.currentSource,
                 channel: audioChannel,
+                lowLatency: true,
             });
             console.log('[App] Audio capture started');
         } catch (err) {
@@ -2734,16 +2743,32 @@ class App {
                 this.transcriptUI.showListening();
                 this._showToast('Local models ready!', 'success');
                 break;
-            case 'partial':
-                this.localPartial = data.text ? data : null;
-                this.transcriptUI.setProvisional(data.text, null, data.language);
+            case 'partial': {
+                const draft = this.localPartial?.id === data.id ? this.localPartial.draft : '';
+                this.localPartial = data.text ? { ...data, draft } : null;
+                this.transcriptUI.setProvisional(data.text, data.speaker, data.language, draft);
                 break;
+            }
+            case 'translation_draft': {
+                const partial = this.localPartial;
+                if (partial && partial.id === data.id && partial.draft !== data.text) {
+                    partial.draft = data.text;
+                    this.transcriptUI.setProvisional(partial.text, partial.speaker, partial.language, partial.draft);
+                }
+                break;
+            }
             case 'source': {
                 const key = Symbol();
+                const draft = this.localPartial?.id === data.id ? this.localPartial.draft : '';
                 this.localPartial = null;
-                this.localPendingSegments.set(data.id, { key, original: data.text });
+                this.localPendingSegments.set(data.id, { key, original: data.text, speaker: data.speaker });
                 this.transcriptUI.clearProvisional();
-                this.transcriptUI.addOriginal(data.text, null, data.language, key);
+                this.transcriptUI.addOriginal(data.text, data.speaker, data.language, key, draft);
+                break;
+            }
+            case 'translation_partial': {
+                const pending = this.localPendingSegments.get(data.id);
+                if (pending) this.transcriptUI.setTranslationPreview(pending.key, data.text);
                 break;
             }
             case 'result': {
@@ -2752,7 +2777,7 @@ class App {
                 this.localPendingSegments.delete(data.id);
                 const translated = data.translated || '';
                 this.transcriptUI.addTranslation(translated, pending.key);
-                sessionStore.addSegment(pending.original, translated);
+                sessionStore.addSegment(pending.original, translated, pending.speaker);
                 if (translated) this._speakIfEnabled(translated);
                 break;
             }
@@ -2782,17 +2807,18 @@ class App {
     }
 
     _persistPendingLocalSegments() {
-        for (const { key, original } of this.localPendingSegments.values()) {
+        for (const { key, original, speaker } of this.localPendingSegments.values()) {
             this.transcriptUI.addTranslation('', key);
-            sessionStore.addSegment(original, '');
+            sessionStore.addSegment(original, '', speaker);
         }
         this.localPendingSegments.clear();
         if (this.localPartial) {
-            const { text, language } = this.localPartial;
+            const { text, language, speaker } = this.localPartial;
             const key = Symbol();
-            this.transcriptUI.addOriginal(text, null, language, key);
+            this.transcriptUI.clearProvisional();
+            this.transcriptUI.addOriginal(text, speaker, language, key);
             this.transcriptUI.addTranslation('', key);
-            sessionStore.addSegment(text, '');
+            sessionStore.addSegment(text, '', speaker);
             this.localPartial = null;
         }
     }

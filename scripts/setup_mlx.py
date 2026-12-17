@@ -19,10 +19,12 @@ import sys
 import argparse
 import shutil
 import fcntl
+import hashlib
+from pathlib import Path
 
-from local_models import ASR_MODEL, TRANSLATION_MODEL
+from local_models import ASR_MODEL, SPEAKER_MODEL, SPEAKER_PACKAGE, TRANSLATION_MODEL
 
-SETUP_VERSION = 5
+SETUP_VERSION = 6
 
 
 def emit(data):
@@ -54,7 +56,11 @@ def is_setup_complete(env_dir):
     try:
         with open(marker) as f:
             data = json.load(f)
-            return data.get("version") == SETUP_VERSION
+            return (
+                data.get("version") == SETUP_VERSION
+                and TRANSLATION_MODEL[0] in data.get("models", [])
+                and (Path(env_dir) / SPEAKER_MODEL[0]).stat().st_size == SPEAKER_MODEL[2]
+            )
     except Exception:
         return False
 
@@ -102,14 +108,14 @@ def create_venv(python_path, env_dir):
 def install_packages(env_dir):
     """Install required Python packages."""
     venv_python = os.path.join(env_dir, "bin", "python3")
-    emit({"type": "progress", "step": "packages", "message": "Installing MLX Audio and MLX LM..."})
+    emit({"type": "progress", "step": "packages", "message": "Installing local model runtimes..."})
     result = subprocess.run(
-        [venv_python, "-m", "pip", "install", "mlx-audio==0.6.12", "mlx-lm==0.32.2"],
+        [venv_python, "-m", "pip", "install", "mlx-audio==0.6.12", "mlx-lm==0.32.2", SPEAKER_PACKAGE],
         capture_output=True, text=True, timeout=600,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to install MLX packages: {result.stderr[-1200:]}")
-    emit({"type": "progress", "step": "packages", "message": "MLX packages installed",
+    emit({"type": "progress", "step": "packages", "message": "Local model runtimes installed",
           "progress": 100, "done": True})
 
 
@@ -130,8 +136,8 @@ def download_models(env_dir):
         emit({
             "type": "progress",
             "step": "models",
-            "message": f"Downloading {name} ({index + 1}/{len(models)})...",
-            "progress": index / len(models) * 100,
+            "message": f"Preparing {name} ({index + 1}/3)...",
+            "progress": index / 3 * 100,
         })
         result = subprocess.run(
             [venv_python, "-c", script, model_id, revision],
@@ -140,6 +146,10 @@ def download_models(env_dir):
         if result.returncode != 0:
             raise RuntimeError(f"Failed to download {model_id}: {result.stderr[-1200:]}")
 
+    emit({"type": "progress", "step": "models", "message": "Downloading speaker model (3/3)...",
+          "progress": 67})
+    download_speaker_model(env_dir)
+
     emit({
         "type": "progress",
         "step": "models",
@@ -147,6 +157,32 @@ def download_models(env_dir):
         "progress": 100,
         "done": True,
     })
+
+
+def download_speaker_model(env_dir):
+    relative, url, size, sha256 = SPEAKER_MODEL
+    target = Path(env_dir) / relative
+    if target.is_file() and target.stat().st_size == size:
+        with target.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() == sha256:
+                return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    pending = target.with_suffix(".part")
+    try:
+        result = subprocess.run(
+            ["/usr/bin/curl", "--fail", "--location", "--silent", "--show-error",
+             "--connect-timeout", "15", "--max-time", "180", "--retry", "2",
+             "--output", str(pending), url],
+            capture_output=True, text=True, timeout=600,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"Failed to download the speaker model: {result.stderr.strip()}")
+        with pending.open("rb") as file:
+            if pending.stat().st_size != size or hashlib.file_digest(file, "sha256").hexdigest() != sha256:
+                raise RuntimeError("Speaker model checksum mismatch. Run setup again.")
+        pending.replace(target)
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def write_marker(env_dir):

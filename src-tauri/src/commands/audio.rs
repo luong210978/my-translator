@@ -36,6 +36,7 @@ pub struct PermissionStatus {
 pub fn start_capture(
     source: String,
     channel: Channel<Vec<u8>>,
+    low_latency: Option<bool>,
     state: State<'_, AudioState>,
 ) -> Result<(), String> {
     // Stop any existing capture first
@@ -89,7 +90,12 @@ pub fn start_capture(
 
     std::thread::spawn(move || {
         let mut buffer: Vec<u8> = Vec::with_capacity(32000); // ~1 sec at 16kHz s16le
-        let batch_interval = std::time::Duration::from_millis(200);
+        let interval_ms = if low_latency.unwrap_or(false) {
+            100
+        } else {
+            200
+        };
+        let batch_interval = std::time::Duration::from_millis(interval_ms);
         let mut last_flush = std::time::Instant::now();
 
         loop {
@@ -114,7 +120,7 @@ pub fn start_capture(
                 }
             }
 
-            // Flush buffer every 200ms
+            // Flush at the selected batch interval.
             if last_flush.elapsed() >= batch_interval && !buffer.is_empty() {
                 if let Err(_e) = channel.send(buffer.clone()) {
                     break; // Channel closed

@@ -20,6 +20,8 @@ pub struct Segment {
     pub ts: String, // "HH:MM:SS"
     pub src: String,
     pub tgt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

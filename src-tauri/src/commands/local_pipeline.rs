@@ -152,6 +152,7 @@ fn pipeline_command() -> Result<Command, String> {
 pub fn start_local_pipeline(
     source_lang: String,
     target_lang: String,
+    fast_asr: Option<bool>,
     channel: Channel<String>,
     state: tauri::State<'_, LocalPipelineState>,
 ) -> Result<(), String> {
@@ -166,7 +167,11 @@ pub fn start_local_pipeline(
     // Stop existing pipeline
     stop_local_pipeline_inner(&state);
 
-    let mut child = pipeline_command()?
+    let mut command = pipeline_command()?;
+    if cfg!(target_os = "macos") && fast_asr.unwrap_or(false) {
+        command.arg("--fast-asr");
+    }
+    let mut child = command
         .arg("--source-lang")
         .arg(&source_lang)
         .arg("--target-lang")
@@ -200,10 +205,6 @@ pub fn start_local_pipeline(
         for line in reader.lines() {
             match line {
                 Ok(line) if !line.is_empty() => {
-                    // Keep meeting transcripts out of the Windows temp folder.
-                    if cfg!(not(windows)) {
-                        log_to_file(&format!("stdout: {}", &line));
-                    }
                     let _ = channel_clone.send(line);
                 }
                 Err(e) => {

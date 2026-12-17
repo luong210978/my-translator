@@ -23,6 +23,7 @@ export class TranscriptUI {
         // sessionLog: parallel array — never trimmed, holds complete session history
         this.sessionLog = [];
         this.provisionalText = '';
+        this.provisionalTranslation = '';
         this.provisionalSpeaker = null;
         this.provisionalLanguage = null;
         // Source-side provisional (OpenAI Realtime: source ASR is separate from target).
@@ -81,11 +82,12 @@ export class TranscriptUI {
     /**
      * Add finalized original text (pending translation)
      */
-    addOriginal(text, speaker, language, key = null) {
+    addOriginal(text, speaker, language, key = null, translationPreview = '') {
         this._removeListening();
         const seg = {
             original: text,
             translation: null,
+            translationPreview,
             status: 'original',
             speaker: speaker || null,
             language: language || null,
@@ -120,6 +122,7 @@ export class TranscriptUI {
                 const entry = entries.find(segment => segment.key === key);
                 if (entry) {
                     entry.translation = text;
+                    delete entry.translationPreview;
                     entry.status = text ? 'translated' : 'source-only';
                 }
             }
@@ -153,12 +156,21 @@ export class TranscriptUI {
         this._render();
     }
 
+    setTranslationPreview(key, text) {
+        const segment = this.segments.find(entry => entry.key === key && entry.status === 'original');
+        if (segment) {
+            segment.translationPreview = text;
+            this._render();
+        }
+    }
+
     /**
      * Update provisional (in-progress) text
      */
-    setProvisional(text, speaker, language) {
+    setProvisional(text, speaker, language, translation = '') {
         this._removeListening();
         this.provisionalText = text;
+        this.provisionalTranslation = translation;
         this.provisionalSpeaker = speaker || null;
         this.provisionalLanguage = language || null;
         this._render();
@@ -169,6 +181,7 @@ export class TranscriptUI {
      */
     clearProvisional() {
         this.provisionalText = '';
+        this.provisionalTranslation = '';
         this.provisionalSpeaker = null;
         this.provisionalLanguage = null;
         this._render();
@@ -216,6 +229,7 @@ export class TranscriptUI {
         this.segments = [];
         this.sessionLog = [];
         this.provisionalText = '';
+        this.provisionalTranslation = '';
         this.provisionalSpeaker = null;
         this.provisionalLanguage = null;
         this.currentSpeaker = null;
@@ -381,6 +395,7 @@ export class TranscriptUI {
         this.container.innerHTML = '';
         this.segments = [];
         this.provisionalText = '';
+        this.provisionalTranslation = '';
         this.provisionalSpeaker = null;
         this.provisionalLanguage = null;
         this.currentSpeaker = null;
@@ -469,7 +484,9 @@ export class TranscriptUI {
                 html += `<div class="seg-translated${confidenceClass}">${this._furi(seg.translation)}</div>`;
                 html += `</div>`;
             } else if (seg.key != null && seg.original) {
-                html += `<div class="seg-block"><div class="seg-provisional">${this._furi(seg.original)}</div></div>`;
+                const preview = seg.status === 'original' && seg.translationPreview;
+                const text = preview ? this._esc(preview) : this._furi(seg.original, { language: seg.language });
+                html += `<div class="seg-block"><div class="seg-provisional">${text}</div></div>`;
             }
         }
 
@@ -487,7 +504,9 @@ export class TranscriptUI {
             // provisionalText for source ASR → keep dim italic.
             const isTargetStream = this.sourceProvisionalText || this.provider === 'qwen';
             const cls = isTargetStream ? 'seg-translated' : 'seg-provisional';
-            html += `<div class="seg-block"><div class="${cls}">${this._esc(this.provisionalText)}</div></div>`;
+            const text = this.provisionalTranslation || this.provisionalText;
+            const language = this.provisionalTranslation || isTargetStream ? null : this.provisionalLanguage;
+            html += `<div class="seg-block"><div class="${cls}">${this._furi(text, { live: true, language })}</div></div>`;
         }
 
         this.contentEl.innerHTML = html;
@@ -528,17 +547,17 @@ export class TranscriptUI {
             if (seg.status === 'translated' && seg.translation) {
                 const confidenceClass = (seg.confidence !== null && seg.confidence < 0.7) ? ' low-confidence' : '';
                 srcHtml += speakerHtml + langHtml;
-                srcHtml += `<div class="seg-text">${this._furi(seg.original || '')}</div>`;
+                srcHtml += `<div class="seg-text">${this._furi(seg.original || '', { language: seg.language })}</div>`;
                 tgtHtml += speakerHtml ? '<div class="speaker-label">&nbsp;</div>' : '';
                 tgtHtml += `<div class="seg-text${confidenceClass}">${this._furi(seg.translation)}</div>`;
             } else if (seg.status === 'original' && seg.original) {
                 srcHtml += speakerHtml + langHtml;
-                srcHtml += `<div class="seg-text pending">${this._furi(seg.original)}</div>`;
+                srcHtml += `<div class="seg-text pending">${this._furi(seg.original, { language: seg.language })}</div>`;
                 tgtHtml += speakerHtml ? '<div class="speaker-label">&nbsp;</div>' : '';
-                tgtHtml += `<div class="seg-text pending">...</div>`;
+                tgtHtml += `<div class="seg-text pending">${this._esc(seg.translationPreview || '...')}</div>`;
             } else if (seg.status === 'source-only' && seg.original) {
                 srcHtml += speakerHtml + langHtml;
-                srcHtml += `<div class="seg-text">${this._furi(seg.original)}</div>`;
+                srcHtml += `<div class="seg-text">${this._furi(seg.original, { language: seg.language })}</div>`;
             }
         }
 
@@ -550,9 +569,17 @@ export class TranscriptUI {
         if (this.sourceProvisionalText || this.provisionalText) {
             const usingOpenAi = this.provider === 'openai';
             const srcText = usingOpenAi ? this.sourceProvisionalText : this.provisionalText;
-            const tgtText = usingOpenAi ? this.provisionalText : '';
-            if (srcText) srcHtml += `<div class="seg-text pending">${this._esc(srcText)}</div>`;
-            tgtHtml += `<div class="seg-text pending">${tgtText ? this._esc(tgtText) : '...'}</div>`;
+            const tgtText = usingOpenAi ? this.provisionalText : this.provisionalTranslation;
+            if (srcText) {
+                if (this.provisionalSpeaker && this.provisionalSpeaker !== lastSpeaker) {
+                    srcHtml += `<div class="speaker-label">Speaker ${this.provisionalSpeaker}:</div>`;
+                    tgtHtml += '<div class="speaker-label">&nbsp;</div>';
+                }
+                srcHtml += `<div class="seg-text pending">${this._furi(srcText, {
+                    live: true, language: this.provisionalLanguage,
+                })}</div>`;
+            }
+            tgtHtml += `<div class="seg-text pending">${tgtText ? this._furi(tgtText, { live: true }) : '...'}</div>`;
         }
 
         this.contentEl.innerHTML = `
@@ -582,18 +609,29 @@ export class TranscriptUI {
     /**
      * Escaped text, with furigana when it is Japanese and the worker has finished it.
      * Never blocks: first render shows plain text, the ruby version swaps in on the next frame.
-     * Only finalized segments go through here — provisional text changes too fast to annotate.
+     * Only one live request runs at a time. Keep the last annotated prefix visible as text grows.
      */
-    _furi(text) {
-        if (!text || !/[぀-ヿ]/.test(text) || !/[㐀-鿿]/.test(text)) return this._esc(text);
+    _furi(text, { live = false, language = null } = {}) {
+        if (!text || !/[㐀-鿿]/.test(text) || (language !== 'ja' && !/[぀-ヿ]/.test(text))) {
+            return this._esc(text);
+        }
         const hit = this._furiCache.get(text);
         if (hit) return hit;
-        if (hit === undefined && this._furiStart()) {
+        if (hit === undefined && (!live || !this._furiLivePending) && this._furiStart()) {
             if (this._furiCache.size > 500) this._furiCache.clear(); // shortcut: crude cap, segments are trimmed anyway
             this._furiCache.set(text, null);
-            this._furiWorker.postMessage({ text });
+            if (live) this._furiLivePending = true;
+            this._furiWorker.postMessage({ text, live });
+        }
+        const prior = this._furiLiveResult;
+        if (live && prior && text.startsWith(prior.text)) {
+            return prior.html + this._esc(text.slice(prior.text.length));
         }
         return this._esc(text);
+    }
+
+    prepareFurigana() {
+        this._furiStart();
     }
 
     _furiStart() {
@@ -602,8 +640,12 @@ export class TranscriptUI {
                 this._furiWorker = new Worker(new URL('./furigana-worker.js', import.meta.url));
                 this._furiWorker.onmessage = ({ data }) => {
                     if (data.error) console.warn('[furigana]', data.error);
-                    if (!data.html) return;
-                    this._furiCache.set(data.text, data.html);
+                    if (data.live) {
+                        this._furiLivePending = false;
+                        if (data.html) this._furiLiveResult = data;
+                    }
+                    if (data.html) this._furiCache.set(data.text, data.html);
+                    if (!data.html && !data.live) return;
                     // Coalesce: many results in a burst → one re-render. setTimeout, not rAF: rAF stalls in hidden windows.
                     if (!this._furiTimer) this._furiTimer = setTimeout(() => {
                         this._furiTimer = 0;

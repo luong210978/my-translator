@@ -132,7 +132,11 @@ Source language must be picked explicitly (auto-detect is disabled on this engin
 
 ### 🖥️ Local Mode (Apple Silicon and Windows)
 
-Offline mode shows live transcription from Nemotron Streaming 0.6B and translates completed phrases with Hy-MT3 1.8B. Choose a source language or use auto-detect. Source languages are limited to those Nemotron supports. The first run needs an internet connection to install dependencies and download the models. Inference then runs on-device.
+Offline mode shows live transcription from Nemotron Streaming 0.6B and drafts translations with Hy-MT3 1.8B while speech is still in progress. Choose a source language or use auto-detect. Source languages are limited to those Nemotron supports. The first run needs an internet connection to install dependencies and download the models. Inference then runs on-device.
+
+Draft translations can change as more words arrive. The translation from the complete segment replaces the draft and is used for session history and read-aloud. Offline speaker labels group turns with similar voices within a capture. Short turns may be unlabeled, and overlapping voices in the same audio stream can share a label.
+
+On Apple Silicon, offline translation uses the 4-bit Hy-MT3 model. Enable **Ưu tiên phụ đề gốc nhanh hơn** in Translation settings for a 320 ms Nemotron window. The default 560 ms window generally produces more stable punctuation.
 
 - **macOS:** runs on MLX. Requires macOS 14 or later and native Apple Silicon Python 3.11+. Downloads about 2.5 GB of models.
 - **Windows:** runs Nemotron on ONNX Runtime and Hy-MT3 on llama.cpp (Vulkan GPU, or CPU). Requires 64-bit Python 3.11+. Downloads about 2.2 GB.

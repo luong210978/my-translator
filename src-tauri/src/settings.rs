@@ -51,6 +51,8 @@ pub struct Settings {
     pub font_color: String,
     /// Translation mode: "soniox" | "local" | "openai"
     pub translation_mode: String,
+    /// Use the lower-lookahead Nemotron profile on Apple Silicon.
+    pub local_fast_asr: bool,
     /// Optional custom context for better transcription
     pub custom_context: Option<CustomContext>,
     /// ElevenLabs API key for TTS narration
@@ -127,6 +129,7 @@ impl Default for Settings {
             dual_view: false,
             font_color: "#ffffff".to_string(),
             translation_mode: "soniox".to_string(),
+            local_fast_asr: false,
             custom_context: None,
             elevenlabs_api_key: String::new(),
             tts_enabled: false,

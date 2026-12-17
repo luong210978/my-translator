@@ -1,7 +1,15 @@
 """Model checkpoints and translation prompt shared by offline setup and inference."""
 
 ASR_MODEL = ("mlx-community/nemotron-3.5-asr-streaming-0.6b-8bit", "7279359e4481b5e9e185a318bd618e429c6d86cd")
-TRANSLATION_MODEL = ("netprojects/Hy-MT3-1.8B-MLX-8bit", "48a05fa02421cb69771a0ebaecc3a78e4451cba5")
+TRANSLATION_MODEL = ("netprojects/Hy-MT3-1.8B-MLX-4bit", "a572655f84438b228263a278e4da57e79c3a3806")
+SPEAKER_PACKAGE = "sherpa-onnx==2.0.4"
+SPEAKER_MODEL = (
+    "models/speakers.onnx",
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/"
+    "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+    28281165,
+    "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+)
 
 # Hy-MT3 takes the target language by its English name.
 LANGUAGE_NAMES = {

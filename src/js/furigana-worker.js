@@ -22,13 +22,15 @@ function rubyToken(surface, reading) {
 
 const ready = new Promise((resolve, reject) =>
     kuromoji.builder({ dicPath: '../vendor/kuromoji/dict/' }).build((err, t) => err ? reject(err) : resolve(t)));
+// The dictionary can finish loading before the UI sends its first request.
+ready.catch(() => {});
 
-self.onmessage = async ({ data: { text } }) => {
+self.onmessage = async ({ data: { text, live } }) => {
     try {
         const tokenizer = await ready;
         const html = tokenizer.tokenize(text).map(t => rubyToken(t.surface_form, t.reading)).join('');
-        self.postMessage({ text, html });
+        self.postMessage({ text, live, html });
     } catch (e) {
-        self.postMessage({ text, html: null, error: String(e) });
+        self.postMessage({ text, live, html: null, error: String(e) });
     }
 };

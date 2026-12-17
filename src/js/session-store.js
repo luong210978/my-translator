@@ -79,7 +79,7 @@ export class SessionStore {
         };
     }
 
-    addSegment(src, tgt) {
+    addSegment(src, tgt, speaker = null) {
         if (!this.currentChunk) {
             this.beginChunk();
         }
@@ -87,6 +87,7 @@ export class SessionStore {
             ts: this._timeStr(new Date()),
             src: src || '',
             tgt: tgt || '',
+            ...(speaker ? { speaker } : {}),
         });
         this._mutations++;
         this._scheduleAutosave();
@@ -309,7 +310,7 @@ export class SessionStore {
             lines.push('');
             for (const seg of chunk.segments) {
                 if (seg.src) {
-                    lines.push(`[${seg.ts}] ${seg.src}`);
+                    lines.push(`[${seg.ts}] ${seg.speaker ? `Speaker ${seg.speaker}: ` : ''}${seg.src}`);
                     lines.push(`→ ${seg.tgt}`);
                 } else {
                     lines.push(`[${seg.ts}] ${seg.tgt}`);

@@ -23,9 +23,11 @@ import time
 import urllib.request
 import zipfile
 
-SETUP_VERSION = 1
+from local_models import SPEAKER_MODEL, SPEAKER_PACKAGE
+
+SETUP_VERSION = 2
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
-PACKAGES = ["onnxruntime-genai==0.20.0", "onnxruntime==1.32.0", "numpy>=2.4,<3"]
+PACKAGES = ["onnxruntime-genai==0.20.0", "onnxruntime==1.32.0", "numpy>=2.4,<3", SPEAKER_PACKAGE]
 
 _ASR = (
     "https://huggingface.co/onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4/resolve/"
@@ -62,7 +64,7 @@ ASR_FILES = [
         ("vocab.txt", 64024, "ca88922ac5a92c911b79985b69634d7a4c2ef604d61b71bbe2982210dd77cd43"),
     )
 ]
-DOWNLOADS = [LLAMA, *ASR_FILES, TRANSLATOR]
+DOWNLOADS = [LLAMA, *ASR_FILES, TRANSLATOR, SPEAKER_MODEL]
 
 
 def emit(data):
@@ -91,7 +93,7 @@ def is_setup_complete(env_dir):
             if json.load(file).get("version") != SETUP_VERSION:
                 return False
         installed = [venv_python(env_dir), llama_server(env_dir)]
-        models = [*ASR_FILES, TRANSLATOR]
+        models = [*ASR_FILES, TRANSLATOR, SPEAKER_MODEL]
         return all(os.path.isfile(path) for path in installed) and all(
             os.path.getsize(os.path.join(env_dir, path)) == size for path, _, size, _ in models
         )
